@@ -1,0 +1,22 @@
+# Schools in Reach
+
+> A free guide to state schools across the UK: which schools are near a postcode, how far a place reached in past years, what Ofsted found and how pupils are doing.
+
+Schools in Reach is built from open government and community data. Type a postcode to see nearby schools on a map, coloured by how likely a place has been at that distance. For oversubscribed schools it shows the "last distance offered" in past years, which is the furthest distance at which a family got a place. Each school has its own page with admissions history, Ofsted, results and the area around it. Coverage is being added council by council, starting with London, so some areas have more detail than others. Your council's admissions booklet is always the final word.
+
+## Start
+
+- [Find schools near a postcode](https://www.schoolsinreach.com/): the map and list, with your chances by distance
+- [How to apply for a school place](https://www.schoolsinreach.com/apply.html): the application steps and deadlines
+- [Questions families ask](https://www.schoolsinreach.com/faq.html): catchments, distance, waiting lists, appeals, grammar and faith schools, siblings, SEN, moving house, travel, Ofsted and results
+- [About the data](https://www.schoolsinreach.com/about.html): where every figure comes from and what the colours mean
+
+## School and council pages
+
+- School pages: https://www.schoolsinreach.com/school/<URN>-<school-name>/ (for example [Barking Abbey School](https://www.schoolsinreach.com/school/101241-barking-abbey-school-a-specialist-sports-and-humanities-college/))
+- Council pages: https://www.schoolsinreach.com/council/<council>/ (for example [Barnet](https://www.schoolsinreach.com/council/barnet/))
+- Every page is listed in the [sitemap](https://www.schoolsinreach.com/sitemap.xml)
+
+## Optional
+
+- [Privacy](https://www.schoolsinreach.com/privacy.html)
