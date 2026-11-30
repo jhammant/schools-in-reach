@@ -765,7 +765,7 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 body += f'<h2>{nation}</h2><ul class="nearby">' + "".join(f'<li><a href="{esc(c["path"])}">{esc(c["name"])}</a></li>' for c in members) + "</ul>"
         body += sources_footer(indices, latest)
         (stage / "council/index.html").write_text(document("UK schools by council | Schools in Reach", "Browse UK schools by council: school admissions, catchments, available Ofsted reports, results and pupil numbers in England, Scotland, Wales and Northern Ireland.", "/council/", body, [("Home", "/"), ("Councils", "/council/")], metadata), encoding="utf-8")
-        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/faq.html", "/privacy.html", "/council/", "/agents/")]
+        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
         write_sitemap(stage / "sitemaps/pages.xml", page_urls)
         maps = [("/sitemaps/pages.xml", latest)]
         for start in range(0, len(school_urls), sitemap_limit):

@@ -93,6 +93,13 @@ button, input, select { font: inherit; color: inherit; }
 .tabs button[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--text-primary); }
 .count:not(:empty) { background: var(--surface-2); border-radius: 999px; padding: 0 6px; font-size: 11px; }
 .view { padding: 12px 16px 40px; }
+/* Home intro (#welcome): shown until a postcode is searched. */
+.intro h2 { font-size: 14px; color: var(--text-primary); margin: 18px 0 4px; }
+.intro p { color: var(--text-secondary); margin: 0 0 8px; }
+.intro > p:first-child { color: var(--text-primary); }
+.intro-links { list-style: none; margin: 14px 0 0; padding: 10px 12px; background: var(--surface-2); border-radius: 8px; }
+.intro-links li { margin: 4px 0; }
+.intro-links a { font-weight: 600; }
 
 /* filters + list */
 .filters input[type="search"] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0); }
