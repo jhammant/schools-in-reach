@@ -1,17 +1,21 @@
 """Checks on the hand-written pages in site/: search and share tags, the icon and what loads analytics."""
 from html.parser import HTMLParser
+import html
 import json
 from pathlib import Path
+import re
 import struct
 import unittest
 
 SITE = Path(__file__).resolve().parents[2] / "site"
 BASE = "https://www.schoolsinreach.com"
 PAGES = {"index.html": "/", "about.html": "/about.html", "apply.html": "/apply.html", "faq.html": "/faq.html",
-         "privacy.html": "/privacy.html", "agents/index.html": "/agents/"}
+         "privacy.html": "/privacy.html", "agents/index.html": "/agents/",
+         "compare-catchment-checkers.html": "/compare-catchment-checkers.html"}
 # js/app.js starts analytics on the map; js/page-analytics.js on pages without map state.
 MEASURED = {"index.html": "js/app.js", "about.html": "js/page-analytics.js", "apply.html": "js/page-analytics.js",
-            "faq.html": "js/page-analytics.js", "agents/index.html": "/js/page-analytics.js"}
+            "faq.html": "js/page-analytics.js", "agents/index.html": "/js/page-analytics.js",
+            "compare-catchment-checkers.html": "js/page-analytics.js"}
 
 
 class Head(HTMLParser):
@@ -128,6 +132,127 @@ class StaticPagesTest(unittest.TestCase):
         self.assertIn("Allow: /", robots)
         self.assertNotIn("Disallow: /\n", robots)
         self.assertIn(f"Sitemap: {BASE}/sitemap.xml", robots)
+
+
+class Body(HTMLParser):
+    """Visible text, headings, links, ids and tables of a page (scripts and styles skipped)."""
+    def __init__(self, path):
+        super().__init__()
+        self.text, self.h1, self.h2, self.links, self.ids, self.tables = [], "", [], [], set(), 0
+        self._skip, self._heading, self._buf = 0, None, ""
+        self.feed(Path(path).read_text(encoding="utf-8"))
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if a.get("id"):
+            self.ids.add(a["id"])
+        if tag in ("script", "style", "head"):
+            self._skip += 1
+        if tag in ("h1", "h2"):
+            self._heading, self._buf = tag, ""
+        if tag == "a" and a.get("href"):
+            self.links.append(a["href"])
+        if tag == "table":
+            self.tables += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "head"):
+            self._skip -= 1
+        if tag == self._heading:
+            if tag == "h1":
+                self.h1 = self._buf.strip()
+            else:
+                self.h2.append(self._buf.strip())
+            self._heading = None
+
+    def handle_data(self, data):
+        if self._skip:
+            return
+        self.text.append(data)
+        if self._heading:
+            self._buf += data
+
+    def plain(self):
+        return " ".join(" ".join(self.text).split())
+
+
+def paragraph_after(source, heading):
+    """The plain text of the first <p> after an <h2> with this text."""
+    m = re.search(r"<h2[^>]*>" + re.escape(heading) + r"</h2>\s*<p>(.*?)</p>", source, re.S)
+    return html.unescape(re.sub(r"<[^>]+>", "", m.group(1))) if m else None
+
+
+class AnswerPagesTest(unittest.TestCase):
+    def test_faq_structured_data_repeats_visible_questions_and_answers(self):
+        # Arrange
+        head, body = Head(SITE / "faq.html"), Body(SITE / "faq.html")
+        page_text = body.plain()
+        # Act
+        faq = [s for s in head.schemas if s["@type"] == "FAQPage"]
+        # Assert
+        self.assertEqual(len(faq), 1)
+        questions = faq[0]["mainEntity"]
+        names = [q["name"] for q in questions]
+        self.assertIn("Which areas and schools are covered?", names)
+        self.assertIn("How accurate are your chances, really?", names)
+        for q in questions:
+            with self.subTest(question=q["name"]):
+                self.assertEqual(q["@type"], "Question")
+                self.assertIn(q["name"], body.h2)
+                self.assertIn(q["url"].split("#")[1], body.ids)
+                self.assertIn(" ".join(q["acceptedAnswer"]["text"].split()), page_text)
+
+    def test_comparison_page_compares_all_three_tools_without_prices(self):
+        # Arrange
+        source = (SITE / "compare-catchment-checkers.html").read_text(encoding="utf-8")
+        # Act
+        body = Body(SITE / "compare-catchment-checkers.html")
+        # Assert
+        self.assertIn("Locrating", body.h1)
+        self.assertGreaterEqual(body.tables, 1)
+        header = re.search(r"<thead>(.*?)</thead>", source, re.S).group(1)
+        for tool in ("Schools in Reach", "Locrating", "School Guide"):
+            self.assertIn(tool, header)
+        self.assertTrue(any(u.startswith("https://www.locrating.com/") for u in body.links))
+        self.assertTrue(any(u.startswith("https://www.schoolguide.co.uk/") for u in body.links))
+        # Competitors' prices change; the page links to their pricing pages instead.
+        self.assertNotIn("£", body.plain())
+
+    def test_home_page_says_who_it_is_for_and_links_to_the_explanations(self):
+        # Arrange
+        source = (SITE / "index.html").read_text(encoding="utf-8")
+        # Act
+        links = Body(SITE / "index.html").links
+        # Assert
+        for heading in ("Who is Schools in Reach for?", "Why trust Schools in Reach?"):
+            with self.subTest(heading=heading):
+                answer = paragraph_after(source, heading)
+                self.assertIsNotNone(answer)
+                self.assertLess(len(answer.split()), 60)
+        for page in ("about.html", "faq.html", "compare-catchment-checkers.html"):
+            self.assertIn(page, links)
+
+    def test_comparison_page_is_linked_from_the_faq_and_llms_txt(self):
+        # Arrange / Act
+        faq_links = Body(SITE / "faq.html").links
+        llms = (SITE / "llms.txt").read_text(encoding="utf-8")
+        # Assert
+        self.assertIn("compare-catchment-checkers.html", faq_links)
+        self.assertIn(BASE + "/compare-catchment-checkers.html", llms)
+
+    def test_internal_links_and_anchors_on_answer_pages_resolve(self):
+        for name in ("index.html", "faq.html", "about.html", "compare-catchment-checkers.html"):
+            for href in Body(SITE / name).links:
+                if href.startswith(("http", "mailto:", "/council/", "/agents/")) or href in ("./", "/"):
+                    continue
+                with self.subTest(page=name, href=href):
+                    # Arrange
+                    path, _, anchor = href.partition("#")
+                    target = SITE / (path.lstrip("/") or name)
+                    # Act / Assert
+                    self.assertTrue(target.is_file())
+                    if anchor:
+                        self.assertIn(anchor, Body(target).ids)
 
 
 if __name__ == "__main__":
