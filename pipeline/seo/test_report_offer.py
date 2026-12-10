@@ -168,6 +168,27 @@ class DeployCheck(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("without an email box", out.getvalue())
 
+    def test_a_switched_off_offer_skips_the_check_even_with_an_endpoint_set(self):
+        # Arrange: an endpoint that would fail, behind an offer that is off.
+        config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.js"
+        config.write_text('export const CONFIG = { parentsReport: { enabled: false, notifyUrl: "http://example.com/api/notify" } };', encoding="utf-8")
+
+        # Act
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = report_offer.main(config)
+
+        # Assert
+        self.assertEqual(code, 0)
+        self.assertIn("switched off", out.getvalue())
+
+    def test_the_shipped_config_has_the_offer_switched_off(self):
+        # Arrange
+        config = (SITE / "js" / "config.js").read_text(encoding="utf-8")
+
+        # Act, Assert: Jon's call of 10 Dec 2026; flip enabled back to true to bring the panel back.
+        self.assertFalse(report_offer.offer_enabled(config))
+        self.assertTrue(report_offer.offer_enabled('export const CONFIG = { parentsReport: { enabled: true, notifyUrl: "" } };'))
+
     def test_a_config_without_the_block_fails_loudly(self):
         # Arrange, Act, Assert
         with self.assertRaises(ValueError):

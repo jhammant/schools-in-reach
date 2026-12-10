@@ -406,8 +406,8 @@ class BuildTest(unittest.TestCase):
             self.assertTrue(all(n.text == "2026-09-17" for n in root.findall("{*}url/{*}lastmod")))
             if "schools-" in url:
                 self.assertEqual(len(root), 1)
-        self.assertEqual(len(urls), 11)
-        for page in ("/", "/about.html", "/apply.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/"):
+        self.assertEqual(len(urls), 12)
+        for page in ("/", "/about.html", "/apply.html", "/primary.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/"):
             self.assertIn(seo.BASE + page, urls)
         self.assertTrue(any("100001-" in u for u in urls))
         self.assertFalse(any("100002-" in u or "100005-" in u for u in urls))

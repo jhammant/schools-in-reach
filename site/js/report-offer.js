@@ -1,8 +1,9 @@
 // A demand test for a paid "Your chances" report, before the report is built.
 //
 // On the results list for a home in a council whose Reception cut-offs we hold, a button offers
-// the full report at £9.99. Pressing it opens a short panel: the report is coming in early
-// December, and an email box to be told when it is ready. Nothing is sold or charged.
+// the full report at £9.99. Pressing it opens a short panel: the report is still being built,
+// and an email box to be told when it is ready. Nothing is sold or charged. Switched off in
+// config.js (parentsReport.enabled) since 10 Dec 2026.
 //
 // Three analytics events measure demand: the offer being shown, the button being pressed and an
 // email being saved. Their properties are the council code and the phase filter, nothing more:
@@ -96,7 +97,7 @@ export function offerHtml(config) {
     <p class="report-offer-lead">Your chances at every Reception school near you, side by side, in one report.</p>
     <button type="button" class="report-offer-btn" data-report-open aria-expanded="false" aria-controls="report-offer-panel">Get the full report, ${price}</button>
     <div id="report-offer-panel" class="report-offer-panel" role="region" aria-labelledby="report-offer-title" hidden>
-      <h3 id="report-offer-title" tabindex="-1">The “Your chances” report is coming in early December</h3>
+      <h3 id="report-offer-title" tabindex="-1">The “Your chances” report is still being built</h3>
       <p>It will show your chance of a Reception place at each school near your home, side by side, with the past cut-offs behind each estimate, as a PDF you can keep. There is nothing to pay today.</p>
       ${form}
       <p class="report-offer-status" data-report-status role="status" aria-live="polite"></p>

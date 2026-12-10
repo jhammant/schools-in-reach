@@ -622,7 +622,7 @@ def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=N
     if council.get("money_path"):
         body += f'<p><a href="{esc(council["money_path"])}">School finances in {esc(name)}: which schools are in deficit, and which are doing well.</a></p>'
     if nation == "England":
-        body += '<p>Secondary applications close on <strong>31 October</strong>; primary applications close on <strong>15 January</strong>. Apply through your home council, even when choosing a school across a council boundary. <a href="/apply.html">How to apply for a school place</a>.</p>'
+        body += '<p>Secondary applications close on <strong>31 October</strong>; primary applications close on <strong>15 January</strong> (<a href="/primary.html">primary applications guide</a>). Apply through your home council, even when choosing a school across a council boundary. <a href="/apply.html">How to apply for a school place</a>.</p>'
     elif nation in ("Scotland", "Wales"):
         body += f"<p>{esc(nation)} uses catchment areas and other admission priorities rather than the distance cut-offs used in much of England. Check the council’s catchment boundaries and application timetable. {'Education Scotland' if nation == 'Scotland' else 'Estyn'} inspects schools here; Ofsted applies to England.</p>"
     else:
@@ -765,7 +765,7 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 body += f'<h2>{nation}</h2><ul class="nearby">' + "".join(f'<li><a href="{esc(c["path"])}">{esc(c["name"])}</a></li>' for c in members) + "</ul>"
         body += sources_footer(indices, latest)
         (stage / "council/index.html").write_text(document("UK schools by council | Schools in Reach", "Browse UK schools by council: school admissions, catchments, available Ofsted reports, results and pupil numbers in England, Scotland, Wales and Northern Ireland.", "/council/", body, [("Home", "/"), ("Councils", "/council/")], metadata), encoding="utf-8")
-        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
+        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/primary.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
         write_sitemap(stage / "sitemaps/pages.xml", page_urls)
         maps = [("/sitemaps/pages.xml", latest)]
         for start in range(0, len(school_urls), sitemap_limit):

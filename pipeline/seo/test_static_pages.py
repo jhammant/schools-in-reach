@@ -9,11 +9,11 @@ import unittest
 
 SITE = Path(__file__).resolve().parents[2] / "site"
 BASE = "https://www.schoolsinreach.com"
-PAGES = {"index.html": "/", "about.html": "/about.html", "apply.html": "/apply.html", "faq.html": "/faq.html",
+PAGES = {"index.html": "/", "about.html": "/about.html", "apply.html": "/apply.html", "primary.html": "/primary.html", "faq.html": "/faq.html",
          "privacy.html": "/privacy.html", "agents/index.html": "/agents/",
          "compare-catchment-checkers.html": "/compare-catchment-checkers.html"}
 # js/app.js starts analytics on the map; js/page-analytics.js on pages without map state.
-MEASURED = {"index.html": "js/app.js", "about.html": "js/page-analytics.js", "apply.html": "js/page-analytics.js",
+MEASURED = {"index.html": "js/app.js", "about.html": "js/page-analytics.js", "apply.html": "js/page-analytics.js", "primary.html": "js/page-analytics.js",
             "faq.html": "js/page-analytics.js", "agents/index.html": "/js/page-analytics.js",
             "compare-catchment-checkers.html": "js/page-analytics.js"}
 
@@ -232,6 +232,61 @@ class AnswerPagesTest(unittest.TestCase):
         for page in ("about.html", "faq.html", "compare-catchment-checkers.html"):
             self.assertIn(page, links)
 
+    def test_home_page_has_one_h1_and_static_text_under_the_map(self):
+        # Arrange
+        source = (SITE / "index.html").read_text(encoding="utf-8")
+        body = Body(SITE / "index.html")
+        # Act
+        h1s = re.findall(r"<h1[\s>]", source)
+        after_map = source.split('<div id="map"', 1)[1]
+        about = re.search(r'<section class="home-about".*?</section>', after_map, re.S)
+        # Assert: one heading in the HTML, and the welcome dialog (built by JavaScript) adds no second one.
+        self.assertEqual(len(h1s), 1)
+        self.assertTrue(body.h1)
+        self.assertNotIn("<h1", (SITE / "js/welcome.js").read_text(encoding="utf-8"))
+        self.assertIsNotNone(about)
+        text = html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<!--.*?-->", "", about.group(0), flags=re.S)))
+        self.assertGreater(len(text.split()), 150)
+        for page in ("/primary.html", "/apply.html", "/faq.html", "/council/"):
+            self.assertIn(f'href="{page}"', about.group(0))
+        self.assertGreaterEqual(about.group(0).count('href="/council/'), 4)
+        self.assertNotIn("<script", about.group(0))
+
+    def test_apply_page_leads_with_the_primary_deadline_and_says_secondary_has_closed(self):
+        # Arrange
+        source = (SITE / "apply.html").read_text(encoding="utf-8")
+        head, body = Head(SITE / "apply.html"), Body(SITE / "apply.html")
+        # Act
+        now = re.search(r'<div class="now" id="now">(.*?)</div>', source, re.S).group(1)
+        before_steps = source.split('<ol class="steps">', 1)[0]
+        # Assert
+        self.assertIn("15 January 2027", head.meta["description"])
+        self.assertIn("15 January 2027", re.search(r"<title>(.*?)</title>", source).group(1))
+        self.assertIn('id="now"', before_steps)
+        self.assertLess(now.index("15 January 2027"), now.index("31 October"))
+        self.assertIn("has passed", now)
+        self.assertIn("late", now)
+        self.assertIn("primary.html", body.links)
+        self.assertIn("https://www.gov.uk/schools-admissions/how-to-apply", source)
+        self.assertNotIn("closes on <strong>31 October", source)
+
+    def test_primary_page_is_linked_from_the_home_page_and_the_apply_page(self):
+        # Arrange / Act
+        home, apply_links = Body(SITE / "index.html").links, Body(SITE / "apply.html").links
+        primary = Body(SITE / "primary.html")
+        # Assert
+        self.assertIn("/primary.html", home)
+        self.assertIn("primary.html", apply_links)
+        self.assertIn("15 January 2027", primary.h1)
+
+    def test_no_hand_written_page_or_script_promises_an_early_december_date(self):
+        for path in [*SITE.glob("*.html"), *SITE.glob("js/*.js"), *SITE.glob("js/*.mjs"), SITE / "llms.txt"]:
+            with self.subTest(file=path.name):
+                # Arrange / Act
+                text = " ".join(path.read_text(encoding="utf-8").replace("//", " ").split())
+                # Assert
+                self.assertNotIn("early " + "December", text)
+
     def test_comparison_page_is_linked_from_the_faq_and_llms_txt(self):
         # Arrange / Act
         faq_links = Body(SITE / "faq.html").links
@@ -241,7 +296,7 @@ class AnswerPagesTest(unittest.TestCase):
         self.assertIn(BASE + "/compare-catchment-checkers.html", llms)
 
     def test_internal_links_and_anchors_on_answer_pages_resolve(self):
-        for name in ("index.html", "faq.html", "about.html", "compare-catchment-checkers.html"):
+        for name in ("index.html", "faq.html", "about.html", "compare-catchment-checkers.html", "apply.html", "primary.html"):
             for href in Body(SITE / name).links:
                 if href.startswith(("http", "mailto:", "/council/", "/agents/")) or href in ("./", "/"):
                     continue
