@@ -43,3 +43,11 @@ if ! python3 "$HERE/../../pipeline/seo/report_offer.py"; then
 fi
 rsync -a --delete --exclude fleet.app.yaml "$HERE/../../site/" "$HERE/site/"
 cd "$HERE" && railway up --detach --no-gitignore --service schools-in-reach "$@"
+# IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia): the build wrote <key>.txt into site/ (build_pages.py). Once the
+# detached deploy is live (it serves the key file and the sitemap index just built), submit every page in the
+# live sitemap. A no-op without INDEXNOW_KEY; a failed submission never fails the deploy.
+if [ -n "${INDEXNOW_KEY:-}" ]; then
+  python3 "$HERE/../../pipeline/seo/indexnow.py" submit https://www.schoolsinreach.com/sitemap.xml \
+    --expect-sitemap "$HERE/../../site/sitemap.xml" --wait "${INDEXNOW_WAIT:-1200}" \
+    || echo "IndexNow submission did not complete; the deploy itself is unaffected." >&2
+fi

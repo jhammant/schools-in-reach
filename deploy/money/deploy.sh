@@ -74,3 +74,11 @@ echo "Site archive: $((SIZE / 1048576)) MB."
 # project, and a directory link can change under you.
 cd "$HERE" && railway up --detach --no-gitignore \
   --project 798e2bac-4dc2-4729-93fd-357bd67a7774 --environment production --service school-money "$@"
+# IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia): build_money wrote <key>.txt into site_money/. Once the detached
+# deploy is live (it serves the key file and today's sitemap index), submit every page in the live sitemap.
+# A no-op without INDEXNOW_KEY; a failed submission never fails the deploy.
+if [ -n "${INDEXNOW_KEY:-}" ]; then
+  python3 "$REPO/pipeline/seo/indexnow.py" submit https://money.schoolsinreach.com/sitemap.xml \
+    --expect-sitemap "$REPO/site_money/sitemap.xml" --wait "${INDEXNOW_WAIT:-1200}" \
+    || echo "IndexNow submission did not complete; the deploy itself is unaffected." >&2
+fi

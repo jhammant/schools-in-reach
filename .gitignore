@@ -31,6 +31,13 @@ node_modules/
 # Symlink to the scratchpad's puppeteer install, used by the Greenwich booklet reader
 pipeline/admissions_london/node_modules
 
+# IndexNow key file (<key>.txt, written by the build from INDEXNOW_KEY; never committed). The site's own
+# text files are tracked; a new one needs an exception here.
+/site/*.txt
+!/site/ads.txt
+!/site/llms.txt
+!/site/robots.txt
+
 # Crawlable HTML and XML rebuilt from the local open-data bundles
 site/school/
 site/council/

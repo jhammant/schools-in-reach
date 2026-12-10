@@ -219,6 +219,53 @@ use `--site-dir /path/to/site` (requires `index.html` and `data/england/las.json
 to deploy fewer than 10,000 school pages or an absent/incomplete sitemap. HTML is
 served with the existing no-cache policy; sitemap XML is cached for one hour.
 
+### Admissions season in titles and descriptions
+
+Parents search for the date that is due next, so school and council pages name it while it
+is current. `pipeline/seo/admissions_season.json` holds England's national dates for one
+intake (September 2027: secondary applications close 31 October 2026, Reception applications
+15 January 2027, secondary offers 1 March 2027, primary offers 16 April 2027), each with the
+official sources and quotes it was checked against. `pipeline/seo/admissions_season.py`
+switches the wording on and off by the build date: each date shows from its `from` date until
+the day itself, then disappears.
+
+Where it appears: English council pages (both phases), state primary schools that admit at
+Reception, and state secondary schools that admit at Year 7. The title gains the intake year
+(`… admissions 2027, catchment & Ofsted`, only when the whole school name still fits), the
+description opens with the date (`September 2027 entry: Reception applications close
+15 January 2027.`), and the page body says the same. Scotland, Wales and Northern Ireland,
+independent, special, alternative provision, nursery, junior, middle, upper, all-through,
+UTC, studio and 16-19 schools get no dates, because the national dates are not theirs.
+
+The pages are static, so the wording changes only when they are rebuilt: rebuild and deploy
+on 16 January, 2 March and 17 April 2027 to move to the next date. For the following intake,
+replace the file's dates with newly checked ones and their sources; never roll them forward
+by arithmetic. Without the file, pages carry no season wording.
+
+### IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia)
+
+`pipeline/seo/indexnow.py` notifies IndexNow engines about both sites' pages. Set
+`INDEXNOW_KEY` (8–128 characters of letters, digits or `-`; for example
+`python3 -c "import secrets; print(secrets.token_hex(16))"`) in the environment of the
+deploy. Then:
+
+- `build_pages.py` writes `site/<key>.txt` and `build_money.py` writes `site_money/<key>.txt`,
+  each holding the key, and remove an old key's file. Git ignores both. A malformed key fails
+  the build before any page is replaced.
+- After `railway up`, both deploy scripts run `indexnow.py submit <live sitemap>`. It waits up
+  to `INDEXNOW_WAIT` seconds (default 1200) until the live site serves the key file and the
+  sitemap index that was just built, reads the live sitemap, and posts every page URL to
+  `api.indexnow.org` in batches of 10,000. A failed submission never fails the deploy.
+- Without `INDEXNOW_KEY` nothing is written, fetched or sent.
+
+```bash
+INDEXNOW_KEY=… python3 pipeline/seo/indexnow.py submit https://money.schoolsinreach.com/sitemap.xml --dry-run
+python3 -m unittest pipeline/seo/test_indexnow.py pipeline/seo/test_admissions_season.py -v
+```
+
+A 200 or 202 means the engines were told, not that the pages are indexed. Adding the sites in
+Bing Webmaster Tools shows what IndexNow received.
+
 ## Estate-agent widget
 
 `/agents/` describes the £29 per branch/month widget, the 30-day free trial and the founding offer (code FOUNDING: £19 per branch for 12 months, first 20 agencies).
