@@ -42,7 +42,11 @@ if ! python3 "$HERE/../../pipeline/seo/report_offer.py"; then
   exit 1
 fi
 rsync -a --delete --exclude fleet.app.yaml "$HERE/../../site/" "$HERE/site/"
-cd "$HERE" && railway up --detach --no-gitignore --service schools-in-reach "$@"
+# Name project, environment and service explicitly, as deploy/money/deploy.sh does. On 10 Dec 2026 a
+# deploy from a fresh git worktree (deploy/railway not linked) made `railway up` create a new project
+# called "railway" and deploy there, leaving the live site unchanged.
+cd "$HERE" && railway up --detach --no-gitignore \
+  --project 798e2bac-4dc2-4729-93fd-357bd67a7774 --environment production --service schools-in-reach "$@"
 # IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia): the build wrote <key>.txt into site/ (build_pages.py). Once the
 # detached deploy is live (it serves the key file and the sitemap index just built), submit every page in the
 # live sitemap. A no-op without INDEXNOW_KEY; a failed submission never fails the deploy.
