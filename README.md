@@ -174,10 +174,12 @@ Generated school and council pages optionally link to TermMinder using
 `pipeline/seo/crosslinks.json`. The map is read once per build; missing or invalid
 exports omit contextual links without affecting the school quality gate.
 Generated pages and `/agents/` share a small Hammant Labs footer and, like the
-about, apply and FAQ pages, initialise cookieless pageview analytics through
+about, apply, primary-applications and FAQ pages, initialise cookieless pageview analytics through
 `site/js/page-analytics.js`. The agents page
 also records trial CTA and copy-button clicks without snippet or postcode data.
-The map homepage keeps its existing layout; embeds never initialise analytics
+The map homepage keeps its existing layout, with one static `<h1>` over the intro and a block of
+plain HTML under the map (what the site does, the September 2027 deadlines, a few council pages
+and the data sources) that reads without JavaScript; embeds never initialise analytics
 because their URLs carry postcodes.
 
 Every indexable page carries Open Graph and Twitter tags that point at one share image,
@@ -279,10 +281,17 @@ node site/js/embed.integration.test.mjs
 Before building a paid report, the map measures whether parents want one. After a postcode
 search, when the Primary switch (or all phases) is on and the home's council has published
 Reception cut-offs (23 London councils today), the results list shows "Get the full report,
-£9.99" under its summary. The button opens a short panel: the report is coming in early
-December, nothing is charged, and an email box asks to be told when it is ready. The offer
+£9.99" under its summary. The button opens a short panel: the report is still being built,
+nothing is charged, and an email box asks to be told when it is ready. The offer
 switches itself off on 15 January 2027, the Reception closing date. Settings are
 `CONFIG.parentsReport` in `site/js/config.js`; the code is `site/js/report-offer.js`.
+
+**Switched off since 10 December 2026** (shown 53 times, clicked once in 30 days):
+`CONFIG.parentsReport.enabled` is `false`, so the panel never appears and no report event is
+sent. The endpoint, the privacy wording and the code are unchanged, and the deploy check skips
+the endpoint while the offer is off. To bring the panel back, set `enabled: true` in
+`site/js/config.js` (and flip the two "switched off" assertions in
+`site/js/report-offer.test.mjs` and `pipeline/seo/test_report_offer.py`), then deploy.
 
 Three PostHog events, through the site's existing cookieless setup, carry only `council_code`
 (the DfE council code) and `phase` (`primary` or `all`): `report_cta_shown` (once per council

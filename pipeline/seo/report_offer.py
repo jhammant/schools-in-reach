@@ -4,7 +4,8 @@ site/js/config.js names the sign-up endpoint (CONFIG.parentsReport.notifyUrl). W
 endpoint's health check must answer and it must accept posts from the site, or the deploy stops:
 a form that can't save would lose parents' sign-ups without anyone noticing. Deploy the endpoint
 first (see deploy/report-signups/ in the README), or empty notifyUrl to show the offer without the
-email box. Neither check stores anything: one GET and one CORS preflight.
+email box. While the offer is switched off (parentsReport.enabled: false) nothing on the site posts to
+the endpoint, so the check is skipped. Neither check stores anything: one GET and one CORS preflight.
 
     python3 pipeline/seo/report_offer.py            # exit 0 when fine, 1 with the reason otherwise
 """
@@ -20,13 +21,22 @@ CONFIG = Path(__file__).resolve().parents[2] / "site" / "js" / "config.js"
 LOCAL = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?/")
 
 
-def notify_url(config_text: str) -> str:
-    """The parentsReport.notifyUrl in config.js ("" when unset). Fails loudly if the block is missing."""
+def _report_block(config_text: str) -> str:
     block = re.search(r"parentsReport\s*:\s*\{([^}]*)\}", config_text)
     if not block:
         raise ValueError("site/js/config.js has no parentsReport block")
-    url = re.search(r"notifyUrl\s*:\s*\"([^\"]*)\"", block.group(1))
+    return block.group(1)
+
+
+def notify_url(config_text: str) -> str:
+    """The parentsReport.notifyUrl in config.js ("" when unset). Fails loudly if the block is missing."""
+    url = re.search(r"notifyUrl\s*:\s*\"([^\"]*)\"", _report_block(config_text))
     return url.group(1).strip() if url else ""
+
+
+def offer_enabled(config_text: str) -> bool:
+    """Whether parentsReport.enabled is true in config.js. Fails loudly if the block is missing."""
+    return re.search(r"enabled\s*:\s*true\b", _report_block(config_text)) is not None
 
 
 def health_url(url: str) -> str:
@@ -67,7 +77,11 @@ def check_endpoint(url: str, timeout: float = 10) -> list[str]:
 
 
 def main(config_path: Path = CONFIG) -> int:
-    url = notify_url(config_path.read_text(encoding="utf-8"))
+    config_text = config_path.read_text(encoding="utf-8")
+    if not offer_enabled(config_text):
+        print("Report offer: switched off (parentsReport.enabled is false), so its sign-up endpoint is not checked.")
+        return 0
+    url = notify_url(config_text)
     if not url:
         print("Report offer: no sign-up endpoint configured, so the offer shows without an email box.")
         return 0

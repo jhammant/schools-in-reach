@@ -29,7 +29,7 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="css/app.css">
 </head>
-<body>
+<body class="home">
 <header class="topbar">
   <a class="brand" href="./">
     <svg class="logo" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="42" fill="none" stroke="currentColor" stroke-width="10"/><circle cx="50" cy="50" r="14" fill="currentColor"/></svg>
@@ -106,6 +106,7 @@
         </div>
       </div>
       <div id="welcome" class="intro">
+        <h1 class="intro-title">Find the schools near you, and your chances of a place</h1>
         <p>This map shows the schools near you, how far a place reached in past years, and how they compare — everything a family needs to make a calm, well-informed choice. To begin, type your postcode in the search box above, or tap the location button to use where you are right now.</p>
         <h2>Who is Schools in Reach for?</h2>
         <p>Parents and carers choosing a primary or secondary school, and families thinking about moving who want to know which schools a new address could reach. It covers state schools across England, Wales, Scotland and Northern Ireland, with past admissions distances for London councils so far.</p>
@@ -134,6 +135,53 @@
     <button type="button" id="map-toggle" class="map-toggle" aria-pressed="false">Bigger map</button>
   </div>
 </main>
+
+<!-- Static text under the map, readable without JavaScript. Data sources are the ones the pipelines use
+     (pipeline/dfe, ofsted, geo, uk, admissions_london) as listed on about.html#sources.
+     Dates: https://www.gov.uk/schools-admissions/how-to-apply ("close on 15 January"; secondary "by 31 October")
+     and https://education.hackney.gov.uk/content/primary-dates?guidebook=188 (Friday 15 January 2027), checked 10 Dec 2026. -->
+<section class="home-about" aria-labelledby="home-about-title">
+  <div class="home-about-inner">
+    <h2 id="home-about-title">What Schools in Reach does</h2>
+    <p>Type a postcode and the map shows the schools around it, primary and secondary, state and independent. Where a council publishes how far places reached, it shows the last distance offered at each school in past years and estimates your chance of a place from your address. Each school has its own page with its admissions figures, Ofsted inspections, exam results and pupil numbers, where they are published. Your shortlist and ranked plan stay in your own browser, with no account to create.</p>
+
+    <div class="home-about-cols">
+      <div>
+        <h2>Applying for September 2027</h2>
+        <p>Reception (primary) applications in England close on <strong>15 January 2027</strong>. Secondary applications closed on 31 October 2026; you can still apply late through your council.</p>
+        <ul>
+          <li><a href="/primary.html">Primary school applications: apply by 15 January 2027</a></li>
+          <li><a href="/apply.html">How to apply for a school place, including late applications</a></li>
+          <li><a href="/faq.html">Questions families ask about admissions</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Schools by area</h2>
+        <ul>
+          <li><a href="/council/hackney/">Hackney schools and admissions</a></li>
+          <li><a href="/council/islington/">Islington schools and admissions</a></li>
+          <li><a href="/council/southwark/">Southwark schools and admissions</a></li>
+          <li><a href="/council/birmingham/">Birmingham schools</a></li>
+          <li><a href="/council/manchester/">Manchester schools</a></li>
+          <li><a href="/council/">Every council in England, Scotland, Wales and Northern Ireland</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <h2>Where the data comes from</h2>
+    <p>Everything is published open data, mostly under the Open Government Licence:</p>
+    <ul>
+      <li>DfE Get Information About Schools, for the school register in England</li>
+      <li>DfE school performance tables and Explore Education Statistics, for results, pupils, staffing and finance</li>
+      <li>Ofsted management information and Parent View, for inspections</li>
+      <li>Councils' published admissions allocation reports, for the last distance offered (London councils so far)</li>
+      <li>The Scottish Government, the Welsh Government and the Department of Education in Northern Ireland, for schools in those nations</li>
+      <li>ONS Census 2021 via Nomis and the English Indices of Deprivation, for neighbourhoods</li>
+      <li>postcodes.io for postcode lookups, data.police.uk for crime, and OpenStreetMap via Protomaps for the map</li>
+    </ul>
+    <p>Chances are our own estimate from past cut-offs, never a promise: your council's admissions booklet is the final word. <a href="/about.html#sources">How the data works, source by source</a>.</p>
+  </div>
+</section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js"></script>

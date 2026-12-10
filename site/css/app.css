@@ -330,3 +330,20 @@ svg.chart text { fill: var(--text-muted); font-size: 10px; }
 @media (max-width: 860px) {
   .phase-switch button { min-height: 50px; }
 }
+
+/* Home page: an h1 over the intro, and static text under the map, readable without JavaScript.
+   On wide screens the map and panel keep the whole first screen (as before); the text is a scroll below. */
+.intro-title { font-size: 17px; line-height: 1.3; margin: 0 0 8px; color: var(--text-primary); }
+.home-about { flex: none; background: var(--surface-1); border-top: 1px solid var(--border); }
+.home-about-inner { max-width: 980px; margin: 0 auto; padding: 20px 16px 40px; }
+.home-about h2 { font-size: 16px; margin: 18px 0 6px; color: var(--text-primary); }
+.home-about p, .home-about li { color: var(--text-secondary); }
+.home-about ul { margin: 6px 0; padding-left: 20px; }
+.home-about li { margin: 3px 0; }
+.home-about-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+@media (min-width: 861px) {
+  body.home .layout { flex: none; height: calc(100vh - 56px); height: calc(100dvh - 56px); }
+}
+@media (max-width: 860px) {
+  .home-about-cols { grid-template-columns: minmax(0, 1fr); }
+}

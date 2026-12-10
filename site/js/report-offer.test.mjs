@@ -98,19 +98,41 @@ await test("the offer is off when switched off, and from the 15 January 2027 dea
   assert.equal(deadline, null);
 });
 
-await test("the shipped config runs the test until the deadline, at £9.99, with an HTTPS endpoint", () => {
+await test("the shipped config keeps the offer switched off, with its price, end date and HTTPS endpoint kept", () => {
   // Arrange
   const config = CONFIG.parentsReport;
 
   // Act
   const url = new URL(config.notifyUrl);
 
-  // Assert
-  assert.equal(config.enabled, true);
+  // Assert: off since 10 Dec 2026 (Jon's call); enabled: true in config.js brings it back unchanged.
+  assert.equal(config.enabled, false);
   assert.equal(config.price, "£9.99");
   assert.equal(config.endsOn, "2027-01-15");
   assert.equal(url.protocol, "https:");
   assert.match(url.pathname, /\/api\/notify$/);
+});
+
+await test("with the shipped config, a primary search in a council with cut-offs shows no panel and counts nothing", () => {
+  // Arrange
+  const { root, events, offer } = page({ config: CONFIG.parentsReport });
+
+  // Act
+  offer.update(results());
+
+  // Assert
+  assert.equal(root.hidden, true);
+  assert.equal(root.innerHTML, "");
+  assert.deepEqual(events, []);
+});
+
+await test("the panel promises no date the report has not got", () => {
+  // Arrange, Act
+  const title = /<h3 id="report-offer-title"[^>]*>(.*?)<\/h3>/.exec(offerHtml(LIVE))[1];
+
+  // Assert: the heading named a month the report missed; it gives no date until there is a build date.
+  assert.equal(title, "The “Your chances” report is still being built");
+  assert.doesNotMatch(title, /\b(January|February|March|April|May|June|July|August|September|October|November|December)\b/);
 });
 
 await test("event properties keep only the council code, phase and failure reason", () => {
@@ -136,7 +158,7 @@ await test("the button, its panel and the first view are counted, with no postco
   // Assert
   assert.equal(root.hidden, false);
   assert.match(root.innerHTML, /Get the full report, £9\.99/);
-  assert.match(root.innerHTML, /coming in early December/);
+  assert.match(root.innerHTML, /is still being built/);
   assert.equal(parts["#report-offer-panel"].hidden, false);
   assert.equal(parts["[data-report-open]"].attributes["aria-expanded"], "true");
   assert.equal(parts["#report-offer-email"].focused, 1);
