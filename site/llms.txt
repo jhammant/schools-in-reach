@@ -8,6 +8,7 @@ Schools in Reach is built from open government and community data. Type a postco
 
 - [Find schools near a postcode](https://www.schoolsinreach.com/): the map and list, with your chances by distance
 - [How to apply for a school place](https://www.schoolsinreach.com/apply.html): the application steps and deadlines
+- [Primary school applications](https://www.schoolsinreach.com/primary.html): Reception places for September 2027 in England, apply by 15 January 2027
 - [Questions families ask](https://www.schoolsinreach.com/faq.html): catchments, distance, waiting lists, appeals, grammar and faith schools, siblings, SEN, moving house, travel, Ofsted and results
 - [About the data](https://www.schoolsinreach.com/about.html): where every figure comes from and what the colours mean
 - [Catchment checkers compared](https://www.schoolsinreach.com/compare-catchment-checkers.html): Schools in Reach, Locrating and School Guide side by side, from what each site says it does

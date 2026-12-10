@@ -43,6 +43,7 @@ import xml.etree.ElementTree as ET
 from pipeline.money import charts, status as health
 from pipeline.money.charts import STATUS_LABELS, STATUS_ORDER, badge, esc, money
 from pipeline.seo.build_pages import NS, HeadMetadata, closed, shorten, slug, table
+from pipeline.seo import indexnow
 
 try:
     from pipeline.money import site as shell
@@ -1893,6 +1894,7 @@ def write_sitemaps(out, urls, today, limit=45_000):
 
 def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "pipeline/money/data/la_dsg.json"):
     started = time.perf_counter()
+    indexnow.key_from_env()  # a malformed INDEXNOW_KEY fails before the long build, not at the end
     site = Path(site).resolve()
     out = Path(out) if out else ROOT / "site_money"
     if out.is_symlink():  # before resolving: resolve() would follow the link and the old tree would be deleted
@@ -2080,6 +2082,8 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
                 write(path, render_stub(path, title, text, links, metadata))
         (stage / "404.html").write_text(render_404(metadata), encoding="utf-8")
         (stage / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /data/\nSitemap: {BASE_MONEY}/sitemap.xml\n", encoding="utf-8")
+        # IndexNow's key file when INDEXNOW_KEY is set; deploy/money/deploy.sh submits the sitemap after deploying.
+        indexnow.write_key_file(stage)
         write_sitemaps(stage, urls, today)
         if out.is_symlink():
             raise ValueError(f"Refusing to replace symlink: {out}")

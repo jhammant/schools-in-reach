@@ -2,6 +2,7 @@
 from collections import Counter
 from html.parser import HTMLParser
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -9,6 +10,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 from pipeline.money import build_money
@@ -372,6 +374,25 @@ class BuildMoneyTest(unittest.TestCase):
         missing = (self.out / "404.html").read_text(encoding="utf-8")
         self.assertIn("Page not found", missing)
         self.assertIn("noindex", missing)
+
+    def test_indexnow_key_file_only_with_a_key(self):
+        # Arrange
+        key = "0123456789abcdef0123456789abcdef"
+        env = {k: v for k, v in os.environ.items() if k != "INDEXNOW_KEY"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            # Act
+            self.build()
+            without = sorted(p.name for p in self.out.glob("*.txt"))
+            with mock.patch.dict(os.environ, {"INDEXNOW_KEY": key}):
+                self.build()
+        # Assert: deploy/money/deploy.sh submits the sitemap with this key once the deploy serves the file.
+        self.assertEqual(without, ["robots.txt"])
+        self.assertEqual((self.out / f"{key}.txt").read_text(encoding="utf-8"), key)
+
+    def test_a_malformed_indexnow_key_fails_the_build(self):
+        # Arrange / Act / Assert
+        with mock.patch.dict(os.environ, {"INDEXNOW_KEY": "not a key"}), self.assertRaises(ValueError):
+            self.build()
 
     def test_about_has_sources_licences_deflator_and_ifs(self):
         self.build()

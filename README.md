@@ -174,10 +174,12 @@ Generated school and council pages optionally link to TermMinder using
 `pipeline/seo/crosslinks.json`. The map is read once per build; missing or invalid
 exports omit contextual links without affecting the school quality gate.
 Generated pages and `/agents/` share a small Hammant Labs footer and, like the
-about, apply and FAQ pages, initialise cookieless pageview analytics through
+about, apply, primary-applications and FAQ pages, initialise cookieless pageview analytics through
 `site/js/page-analytics.js`. The agents page
 also records trial CTA and copy-button clicks without snippet or postcode data.
-The map homepage keeps its existing layout; embeds never initialise analytics
+The map homepage keeps its existing layout, with one static `<h1>` over the intro and a block of
+plain HTML under the map (what the site does, the September 2027 deadlines, a few council pages
+and the data sources) that reads without JavaScript; embeds never initialise analytics
 because their URLs carry postcodes.
 
 Every indexable page carries Open Graph and Twitter tags that point at one share image,
@@ -218,6 +220,53 @@ use `--site-dir /path/to/site` (requires `index.html` and `data/england/las.json
 `deploy/railway/deploy.sh` builds these pages before staging with rsync and refuses
 to deploy fewer than 10,000 school pages or an absent/incomplete sitemap. HTML is
 served with the existing no-cache policy; sitemap XML is cached for one hour.
+
+### Admissions season in titles and descriptions
+
+Parents search for the date that is due next, so school and council pages name it while it
+is current. `pipeline/seo/admissions_season.json` holds England's national dates for one
+intake (September 2027: secondary applications close 31 October 2026, Reception applications
+15 January 2027, secondary offers 1 March 2027, primary offers 16 April 2027), each with the
+official sources and quotes it was checked against. `pipeline/seo/admissions_season.py`
+switches the wording on and off by the build date: each date shows from its `from` date until
+the day itself, then disappears.
+
+Where it appears: English council pages (both phases), state primary schools that admit at
+Reception, and state secondary schools that admit at Year 7. The title gains the intake year
+(`… admissions 2027, catchment & Ofsted`, only when the whole school name still fits), the
+description opens with the date (`September 2027 entry: Reception applications close
+15 January 2027.`), and the page body says the same. Scotland, Wales and Northern Ireland,
+independent, special, alternative provision, nursery, junior, middle, upper, all-through,
+UTC, studio and 16-19 schools get no dates, because the national dates are not theirs.
+
+The pages are static, so the wording changes only when they are rebuilt: rebuild and deploy
+on 16 January, 2 March and 17 April 2027 to move to the next date. For the following intake,
+replace the file's dates with newly checked ones and their sources; never roll them forward
+by arithmetic. Without the file, pages carry no season wording.
+
+### IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia)
+
+`pipeline/seo/indexnow.py` notifies IndexNow engines about both sites' pages. Set
+`INDEXNOW_KEY` (8–128 characters of letters, digits or `-`; for example
+`python3 -c "import secrets; print(secrets.token_hex(16))"`) in the environment of the
+deploy. Then:
+
+- `build_pages.py` writes `site/<key>.txt` and `build_money.py` writes `site_money/<key>.txt`,
+  each holding the key, and remove an old key's file. Git ignores both. A malformed key fails
+  the build before any page is replaced.
+- After `railway up`, both deploy scripts run `indexnow.py submit <live sitemap>`. It waits up
+  to `INDEXNOW_WAIT` seconds (default 1200) until the live site serves the key file and the
+  sitemap index that was just built, reads the live sitemap, and posts every page URL to
+  `api.indexnow.org` in batches of 10,000. A failed submission never fails the deploy.
+- Without `INDEXNOW_KEY` nothing is written, fetched or sent.
+
+```bash
+INDEXNOW_KEY=… python3 pipeline/seo/indexnow.py submit https://money.schoolsinreach.com/sitemap.xml --dry-run
+python3 -m unittest pipeline/seo/test_indexnow.py pipeline/seo/test_admissions_season.py -v
+```
+
+A 200 or 202 means the engines were told, not that the pages are indexed. Adding the sites in
+Bing Webmaster Tools shows what IndexNow received.
 
 ## Estate-agent widget
 
@@ -279,10 +328,17 @@ node site/js/embed.integration.test.mjs
 Before building a paid report, the map measures whether parents want one. After a postcode
 search, when the Primary switch (or all phases) is on and the home's council has published
 Reception cut-offs (23 London councils today), the results list shows "Get the full report,
-£9.99" under its summary. The button opens a short panel: the report is coming in early
-December, nothing is charged, and an email box asks to be told when it is ready. The offer
+£9.99" under its summary. The button opens a short panel: the report is still being built,
+nothing is charged, and an email box asks to be told when it is ready. The offer
 switches itself off on 15 January 2027, the Reception closing date. Settings are
 `CONFIG.parentsReport` in `site/js/config.js`; the code is `site/js/report-offer.js`.
+
+**Switched off since 10 December 2026** (shown 53 times, clicked once in 30 days):
+`CONFIG.parentsReport.enabled` is `false`, so the panel never appears and no report event is
+sent. The endpoint, the privacy wording and the code are unchanged, and the deploy check skips
+the endpoint while the offer is off. To bring the panel back, set `enabled: true` in
+`site/js/config.js` (and flip the two "switched off" assertions in
+`site/js/report-offer.test.mjs` and `pipeline/seo/test_report_offer.py`), then deploy.
 
 Three PostHog events, through the site's existing cookieless setup, carry only `council_code`
 (the DfE council code) and `phase` (`primary` or `all`): `report_cta_shown` (once per council

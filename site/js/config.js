@@ -8,6 +8,8 @@ export const CONFIG = {
   // Demand test for the paid "Your chances" report (site/js/report-offer.js). The offer shows on
   // Reception results in councils with cut-offs until endsOn. notifyUrl is the sign-up endpoint in
   // deploy/report-signups/; empty it to keep the offer but drop the email box.
-  parentsReport: { enabled: true, price: "£9.99", endsOn: "2027-01-15", notifyUrl: "https://pages.hammantlabs.com/sir-report/api/notify" },
+  // Off since 10 Dec 2026 (Jon's call: shown 53 times, clicked once in 30 days). The report's endpoint
+  // and privacy wording are untouched; set enabled back to true to show the panel again.
+  parentsReport: { enabled: false, price: "£9.99", endsOn: "2027-01-15", notifyUrl: "https://pages.hammantlabs.com/sir-report/api/notify" },
   contactEmail: "",
 };

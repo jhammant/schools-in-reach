@@ -24,6 +24,8 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import house_promo  # noqa: E402  (copied from hammantlabs-sites promo/render.py; stdlib only)
+import admissions_season  # noqa: E402  (England's dated admissions season, with sources)
+import indexnow  # noqa: E402  (the IndexNow key file; the key comes from INDEXNOW_KEY)
 
 BASE = "https://www.schoolsinreach.com"
 BASE_MONEY = "https://money.schoolsinreach.com"  # the standalone School Money site (pipeline/money/build_money.py)
@@ -81,11 +83,24 @@ def shorten(text, limit):
     return prefix.rstrip(" ,;:–—-") + "…"
 
 
-def school_title(name):
+def school_title(name, year=None):
+    """'<name> admissions, catchment & Ofsted | Schools in Reach'; with `year` in the admissions season,
+    '<name> admissions 2027, …' if the whole name still fits, else the plain title."""
+    if year:
+        title = f"{name} admissions {year}, catchment & Ofsted | Schools in Reach"
+        if len(title) > 70:
+            title = title.removesuffix(" | Schools in Reach")
+        if len(title) <= 70:
+            return title
     title = f"{name} admissions, catchment & Ofsted | Schools in Reach"
     if len(title) > 70:
         title = title.removesuffix(" | Schools in Reach")
     return shorten(title, 70)
+
+
+def build_date():
+    """The day the pages are built: it switches the admissions season's wording on and off."""
+    return date.today()
 
 
 def safe_url(value):
@@ -537,6 +552,8 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
         body += '<p class="note">Welsh schools are inspected by Estyn, not Ofsted. England’s Progress 8 and Attainment 8 measures do not apply here.</p>'
     elif council["nation"] == "Northern Ireland":
         body += '<p class="note">School inspections are by the Education and Training Inspectorate, not Ofsted.</p>'
+    season, events = item.get("season") or (None, [])
+    body += admissions_season.body(season, events)
     route = "/#" + urlencode({"school": s["urn"], "la": council["la_code"], "tab": "admissions"})
     if item["has_admissions"]:
         # A plain GET form to the map: the browser loads /?postcode=…, and the map takes the postcode
@@ -597,6 +614,8 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
     if coordinates(s):
         schema["geo"] = {"@type": "GeoCoordinates", "latitude": s["lat"], "longitude": s["lon"]}
     facts = [f"{shorten(name, 85)} in {council['name']} ({s.get('postcode') or council['nation']})."]
+    if events:
+        facts.append(admissions_season.summary(season, events))
     last = latest_distance(rec)
     if last:
         facts.append(f"Last offers {last}.")
@@ -606,11 +625,12 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
         facts.append(f"{fmt(item['pupils'])} pupils.")
     facts.append(f"Explore {group.lower()} admissions, catchment information, published school facts and nearby schools on Schools in Reach.")
     description = shorten(" ".join(facts), 160)
-    return document(school_title(name), description, path, body, [("Home", "/"), (council["name"], cpath), (name, path)], metadata, schema, item["indexable"], ads=ads)
+    return document(school_title(name, season["entry_year"] if events else None), description, path, body, [("Home", "/"), (council["name"], cpath), (name, path)], metadata, schema, item["indexable"], ads=ads)
 
 
-def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=None):
+def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=None, season=None):
     name, nation, path = council["name"], council["nation"], council["path"]
+    season, events = season or (None, [])
     loaded = sum(i["has_admissions"] for i in items)
     cutoffs = sum(any(number(v) for y in i["admissions"].get("years", {}).values() for v in year_distances(y).values()) for i in items)
     body = f'<h1>{esc(name)} school admissions: last distances offered, Ofsted and results</h1><p class="lead">Browse {len(items):,} open schools in {esc(name)}, {esc(nation)}.'
@@ -622,7 +642,8 @@ def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=N
     if council.get("money_path"):
         body += f'<p><a href="{esc(council["money_path"])}">School finances in {esc(name)}: which schools are in deficit, and which are doing well.</a></p>'
     if nation == "England":
-        body += '<p>Secondary applications close on <strong>31 October</strong>; primary applications close on <strong>15 January</strong>. Apply through your home council, even when choosing a school across a council boundary. <a href="/apply.html">How to apply for a school place</a>.</p>'
+        body += admissions_season.body(season, events, how_to_apply=False)  # the next paragraph has both
+        body += '<p>Secondary applications close on <strong>31 October</strong>; primary applications close on <strong>15 January</strong> (<a href="/primary.html">primary applications guide</a>). Apply through your home council, even when choosing a school across a council boundary. <a href="/apply.html">How to apply for a school place</a>.</p>'
     elif nation in ("Scotland", "Wales"):
         body += f"<p>{esc(nation)} uses catchment areas and other admission priorities rather than the distance cut-offs used in much of England. Check the council’s catchment boundaries and application timetable. {'Education Scotland' if nation == 'Scotland' else 'Estyn'} inspects schools here; Ofsted applies to England.</p>"
     else:
@@ -644,7 +665,10 @@ def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=N
         body += house_offer(promo_feed, path, "council-page", ["termminder"] if term_url else [])
     body += '<p><a href="/council/">Browse all councils</a></p>' + sources_footer(docs, data_date(*docs))
     description = shorten(f"Explore {len(items):,} schools in {name}, {nation}: admissions, catchment information, available inspection reports, results and pupil numbers. Browse schools by phase.", 160)
-    return document(f"{name} school admissions & catchments | Schools in Reach", description, path, body, [("Home", "/"), ("Councils", "/council/"), (name, path)], metadata)
+    if events:
+        description = shorten(f"{admissions_season.summary(season, events)} Browse {len(items):,} schools in {name}: admissions, catchments, Ofsted and results.", 160)
+    year = f" {season['entry_year']}" if events else ""
+    return document(f"{name} school admissions{year} & catchments | Schools in Reach", description, path, body, [("Home", "/"), ("Councils", "/council/"), (name, path)], metadata)
 
 
 def write_sitemap(path, entries, index=False):
@@ -659,13 +683,18 @@ def write_sitemap(path, entries, index=False):
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_paths=None):
+def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_paths=None, season_path=None):
     started = time.perf_counter()
     site = Path(site).resolve()
+    indexnow.key_from_env()  # a malformed INDEXNOW_KEY fails the build before any page is replaced
     if not 1 <= sitemap_limit <= SITEMAP_LIMIT:
         raise ValueError("School sitemap limit must be between 1 and 45,000")
     crosslinks = load_crosslinks(CROSSLINKS_PATH if crosslinks_path is None else crosslinks_path)
     promo_feed = load_house_offers(house_offers_paths)
+    # The admissions season's dates (England only), switched by the build date; a missing file means none.
+    season_file = admissions_season.DATA_PATH if season_path is None else Path(season_path)
+    season = admissions_season.load(season_file) if season_file.is_file() else None
+    today = build_date()
     data = site / "data"
     indices = [read_json(data / "england/las.json", required=True)]
     indices += [read_json(p) for p in sorted((data / "uk").glob("*_las.json"))]
@@ -731,7 +760,9 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 quality = sum((has_adm, bool(inspection[0] or inspection[2]), has_results, number(pupils)))
                 docs = [register] + ([adm] if has_adm else []) + ([ofs] if inspection[0] or inspection[2] else []) + ([league] if result_data else []) + ([detail] if census else []) + ([chars] if characteristic else [])
                 updated = data_date(*docs)
-                items.append({"school": s, "admissions": rec, "admissions_doc": adm, "has_admissions": has_adm, "ofsted": inspection, "ofsted_rec": ofsted, "league_row": league_row, "results": result_data, "pupils": pupils, "pupil_rows": pupil_data, "documents": docs, "date": updated, "indexable": quality >= 2, "path": path})
+                season_phase = admissions_season.school_phase(s, phase(s), council["nation"], season)
+                season_events = admissions_season.active(season, today, (season_phase,)) if season_phase else []
+                items.append({"season": (season, season_events), "school": s, "admissions": rec, "admissions_doc": adm, "has_admissions": has_adm, "ofsted": inspection, "ofsted_rec": ofsted, "league_row": league_row, "results": result_data, "pupils": pupils, "pupil_rows": pupil_data, "documents": docs, "date": updated, "indexable": quality >= 2, "path": path})
             if money_status and council["nation"] == "England":
                 council["money_path"] = f'{BASE_MONEY}/council/{slug(council["name"])}/'
             for item in items:
@@ -755,7 +786,8 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
             dates.append(updated)
             target = stage / council["path"].lstrip("/") / "index.html"
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(render_council(council, items, docs, metadata, crosslinks, promo_feed), encoding="utf-8")
+            council_events = admissions_season.active(season, today) if season and council["nation"] == season["nation"] else []
+            target.write_text(render_council(council, items, docs, metadata, crosslinks, promo_feed, (season, council_events)), encoding="utf-8")
             page_urls.append((council["path"], updated))
         latest = max(dates + [data_date(*indices)])
         body = '<h1>Browse schools by council</h1><p>Find schools across England, Scotland, Wales and Northern Ireland. Council pages explain which admissions and inspection data is available locally.</p>'
@@ -765,7 +797,7 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 body += f'<h2>{nation}</h2><ul class="nearby">' + "".join(f'<li><a href="{esc(c["path"])}">{esc(c["name"])}</a></li>' for c in members) + "</ul>"
         body += sources_footer(indices, latest)
         (stage / "council/index.html").write_text(document("UK schools by council | Schools in Reach", "Browse UK schools by council: school admissions, catchments, available Ofsted reports, results and pupil numbers in England, Scotland, Wales and Northern Ireland.", "/council/", body, [("Home", "/"), ("Councils", "/council/")], metadata), encoding="utf-8")
-        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
+        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/primary.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
         write_sitemap(stage / "sitemaps/pages.xml", page_urls)
         maps = [("/sitemaps/pages.xml", latest)]
         for start in range(0, len(school_urls), sitemap_limit):
@@ -796,8 +828,10 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
         (site / "embed/slugs.json").unlink(missing_ok=True)
         (site / "css").mkdir(exist_ok=True)
         (site / "css/seo.css").write_text(CSS, encoding="utf-8")
+    # IndexNow's key file at the site root when INDEXNOW_KEY is set (an old key's file is removed).
+    key_file = indexnow.write_key_file(site)
     totals.update({"councils": len(councils), "sitemap_files": len(maps) + 1, "pages": totals["schools"] + len(councils) + 1})
-    return {**totals, "nations": nations, "runtime": time.perf_counter() - started}
+    return {**totals, "nations": nations, "indexnow_key_file": key_file, "runtime": time.perf_counter() - started}
 
 
 def main():
@@ -813,6 +847,7 @@ def main():
     for nation, counts in summary["nations"].items():
         print(f"  {nation}: {counts['schools']:,} schools; {counts['indexable']:,} indexable; {counts['noindexed']:,} noindexed")
     print(f"Sitemap files: {summary['sitemap_files']} (including index)")
+    print("IndexNow key file: " + ("written" if summary.get("indexnow_key_file") else "none (INDEXNOW_KEY not set)"))
     print(f"Total generated bytes: {summary['bytes']:,}; runtime: {summary['runtime']:.2f}s")
 
 

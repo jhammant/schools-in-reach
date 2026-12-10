@@ -71,7 +71,7 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
     <div class="welcome-card" role="document">
       <button type="button" class="welcome-close" aria-label="Close welcome" data-close>✕</button>
       ${ART}
-      <h1 class="welcome-title" id="welcome-title">Finding the right school, together</h1>
+      <h2 class="welcome-title" id="welcome-title">Finding the right school, together</h2>
       <p class="welcome-sub">See which schools could work for your family, how places were given out in past years, and what happens when — all in plain English.</p>
       <fieldset class="welcome-phase">
         <legend>Which school are you looking for?</legend>

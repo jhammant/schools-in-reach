@@ -1,5 +1,6 @@
 """Offline fixture tests. Never read or alter the real school data."""
 from copy import deepcopy
+from datetime import date
 from html.parser import HTMLParser
 import json
 import os
@@ -128,6 +129,15 @@ class BuildTest(unittest.TestCase):
         offers = patch.object(seo, "HOUSE_OFFERS_PATHS", (self.offers_snapshot,))
         offers.start()
         self.addCleanup(offers.stop)
+        # The admissions season switches by build date: pin it (10 December 2026: Reception applications open,
+        # secondary offers due), and build without an IndexNow key unless a test sets one.
+        clock = patch.object(seo, "build_date", return_value=date(2026, 12, 10))
+        clock.start()
+        self.addCleanup(clock.stop)
+        no_key = patch.dict(os.environ)
+        no_key.start()
+        self.addCleanup(no_key.stop)
+        os.environ.pop("INDEXNOW_KEY", None)
         self.write("crosslinks.json", {"termminder": {
             "base": "https://www.termminder.com",
             "schools": {"100001": "/uk/schools/test-school/", "100005": "/uk/schools/metadata-only/"},
@@ -406,8 +416,8 @@ class BuildTest(unittest.TestCase):
             self.assertTrue(all(n.text == "2026-09-17" for n in root.findall("{*}url/{*}lastmod")))
             if "schools-" in url:
                 self.assertEqual(len(root), 1)
-        self.assertEqual(len(urls), 11)
-        for page in ("/", "/about.html", "/apply.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/"):
+        self.assertEqual(len(urls), 12)
+        for page in ("/", "/about.html", "/apply.html", "/primary.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/"):
             self.assertIn(seo.BASE + page, urls)
         self.assertTrue(any("100001-" in u for u in urls))
         self.assertFalse(any("100002-" in u or "100005-" in u for u in urls))
@@ -446,7 +456,117 @@ class BuildTest(unittest.TestCase):
         self.assertIn("catchment areas", school)
         self.assertIn("Education Scotland", school)
         self.assertNotIn("31 October", council)
+        self.assertNotIn('class="season"', council + school)
+        self.assertNotIn("2027", council + school)
         self.assertIn("See this school on the map", school)
+
+    def add_primary_council(self):
+        """A second English council with one state primary admitting at Reception (William Patten's record)."""
+        self.write("data/england/las.json", {**self.base, "las": [{"la_code": "999", "name": "Test & Vale", "region": "London"},
+                                                                 {"la_code": "204", "name": "Hackney", "region": "London"}]})
+        self.write("data/la/204/schools.json", {**self.base, "schools": [{"urn": 130932, "name": "William Patten Primary School", "phase": "Primary",
+                                                                          "type": "Community school", "type_group": "Local authority maintained schools",
+                                                                          "age_low": 3, "age_high": 11, "town": "London", "postcode": "N16 6UN", "pupils": 400}]})
+        self.write("data/la/204/admissions.json", {**self.base, "primary": {"130932": {"years": {"2025": {"max_distance": 0.52, "pan": 60}}}}})
+
+    def test_in_season_a_state_secondary_names_offer_day_in_title_description_and_page(self):
+        # Arrange: 10 December 2026, the fixture's academy secondary admits at 11.
+        page, text = Page(self.path(100001)), self.path(100001).read_text()
+        # Act
+        title = text[text.index("<title>") + 7:text.index("</title>")]
+        # Assert
+        self.assertIn("admissions 2027, catchment &amp; Ofsted", title)
+        self.assertIn("September 2027 entry: secondary offers on 1 March 2027.", page.meta["description"])
+        self.assertIn("Councils send secondary school offers on 1 March 2027.", text)
+        self.assertNotIn("15 January 2027", text)
+
+    def test_in_season_a_reception_primary_names_the_closing_date(self):
+        # Arrange
+        self.add_primary_council()
+        # Act
+        seo.build(self.site)
+        text = self.path(130932).read_text()
+        page = Page(self.path(130932))
+        # Assert
+        self.assertIn("<title>William Patten Primary School admissions 2027, catchment &amp; Ofsted</title>", text)
+        self.assertTrue(page.meta["description"].startswith("William Patten Primary School in Hackney (N16 6UN). September 2027 entry: Reception applications close 15 January 2027."), page.meta["description"])
+        self.assertLessEqual(len(page.meta["description"]), 160)
+        self.assertIn("Reception applications close on 15 January 2027.", text)
+        self.assertNotIn("1 March 2027", text)
+        # The chance form still opens the primary list, where the report offer shows.
+        self.assertIn('<input type="hidden" name="phase" value="primary">', text)
+
+    def test_schools_outside_the_national_round_get_no_dates(self):
+        # Arrange / Act: no register type (cannot be shown to be state-funded), and a middle school.
+        for urn in (100002, 100005):
+            text = self.path(urn).read_text()
+            # Assert
+            with self.subTest(urn=urn):
+                self.assertNotIn("2027", text)
+                self.assertNotIn('class="season"', text)
+
+    def test_english_council_pages_carry_both_phases_dates(self):
+        # Arrange
+        path = self.site / "council/test-and-vale/index.html"
+        # Act
+        page, text = Page(path), path.read_text()
+        # Assert
+        self.assertIn("<title>Test &amp; Vale school admissions 2027 &amp; catchments | Schools in Reach</title>", text)
+        self.assertTrue(page.meta["description"].startswith("September 2027 entry: Reception applications close 15 January 2027; secondary offers on 1 March 2027."))
+        self.assertIn('<p class="season"><strong>September 2027 entry:</strong> Reception applications close on 15 January 2027. Councils send secondary school offers on 1 March 2027.</p>', text)
+        self.assertEqual(text.count('href="/apply.html"'), 2)  # the existing paragraph's link and the top bar's
+
+    def test_after_primary_offer_day_the_season_wording_is_gone(self):
+        # Arrange
+        self.add_primary_council()
+        with patch.object(seo, "build_date", return_value=date(2027, 4, 17)):
+            # Act
+            seo.build(self.site)
+        # Assert
+        for path in [self.path(100001), self.path(130932), self.site / "council/test-and-vale/index.html"]:
+            with self.subTest(path=path.parent.name):
+                text = path.read_text()
+                self.assertNotIn("2027", text)
+                self.assertNotIn('class="season"', text)
+
+    def test_between_deadline_and_offer_days_the_primary_shows_its_offer_day(self):
+        # Arrange
+        self.add_primary_council()
+        with patch.object(seo, "build_date", return_value=date(2027, 3, 2)):
+            # Act
+            seo.build(self.site)
+        # Assert
+        self.assertIn("September 2027 entry: primary offers on 16 April 2027.", Page(self.path(130932)).meta["description"])
+        self.assertNotIn("2027", self.path(100001).read_text())
+        self.assertTrue(Page(self.site / "council/test-and-vale/index.html").meta["description"].startswith("September 2027 entry: primary offers on 16 April 2027."))
+
+    def test_without_a_season_file_pages_are_as_before(self):
+        # Act
+        seo.build(self.site, season_path=self.site / "no-season.json")
+        # Assert
+        self.assertNotIn("2027", self.path(100001).read_text())
+        self.assertIn("<title>Test &amp; Vale school admissions &amp; catchments | Schools in Reach</title>", (self.site / "council/test-and-vale/index.html").read_text())
+
+    def test_indexnow_key_file_follows_the_environment(self):
+        # Arrange
+        key = "0123456789abcdef0123456789abcdef"
+        with patch.dict(os.environ, {"INDEXNOW_KEY": key}):
+            # Act
+            summary = seo.build(self.site)
+        # Assert
+        self.assertEqual(summary["indexnow_key_file"], f"{key}.txt")
+        self.assertEqual((self.site / f"{key}.txt").read_text(), key)
+        # Act: built again without the key, the old key file goes.
+        self.assertIsNone(seo.build(self.site)["indexnow_key_file"])
+        self.assertFalse((self.site / f"{key}.txt").exists())
+
+    def test_a_malformed_indexnow_key_fails_before_pages_are_replaced(self):
+        # Arrange
+        before = self.path(100001).read_bytes()
+        # Act / Assert
+        with patch.dict(os.environ, {"INDEXNOW_KEY": "bad key!"}), self.assertRaises(ValueError):
+            seo.build(self.site)
+        self.assertEqual(self.path(100001).read_bytes(), before)
 
     def test_rerun_removes_stale_pages_and_keeps_data_unchanged(self):
         files = {p: p.read_bytes() for p in (self.site / "data").rglob("*.json")}
