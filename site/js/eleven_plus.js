@@ -36,6 +36,7 @@ export function elevenPlusNote(school, laName) {
       <li>Ranking a grammar school first never harms your chances at your other choices, so most families list a mix.</li>
       <li>If your child doesn't reach the standard, there is usually a review or appeal route. Your council explains how.</li>
     </ul>
+    <p class="note">Preparing for the test? <a href="https://my11plustutor.co.uk/" target="_blank" rel="noopener">My 11+ Tutor</a>, also from Hammant Labs, is a free practice app for iPhone and iPad, with no adverts and no account. No iPhone or iPad? <a href="https://my11plustutor.co.uk/practice/" target="_blank" rel="noopener">Practise free in your browser</a>.</p>
     <p class="note">Dates change every year. Check ${esc(laName || "your council")}'s admissions pages and the school's own website for this year's registration deadline, and see <a href="https://www.gov.uk/apply-for-secondary-school-place" target="_blank" rel="noopener">GOV.UK: apply for a secondary school place</a>.</p>
   </div>`;
 }

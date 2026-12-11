@@ -24,7 +24,8 @@ class SharedPickerTest(unittest.TestCase):
 
     def test_picks_match_the_shared_vectors(self):
         cases = [
-            ("/school/100000/a/", [], "termminder-term-dates"),
+            ("/school/100001/a/", [], "termminder-term-dates"),
+            ("/school/100005/a/", [], "my11plustutor-free"),
             ("/council/hackney/", [], "binminder-reminders"),
             ("/school/100000/a/", ["termminder"], "binminder-reminders"),
         ]
@@ -44,7 +45,7 @@ class SavedFeedTest(unittest.TestCase):
         # Assert
         self.assertEqual(errors, [])
         placed = sorted(o["id"] for o in FEED["offers"] if "schoolsinreach" in o["show_on"])
-        self.assertEqual(placed, ["binminder-reminders", "termminder-term-dates"])
+        self.assertEqual(placed, ["binminder-reminders", "my11plustutor-free", "termminder-term-dates"])
 
     def test_the_first_good_copy_wins_and_bad_copies_are_skipped(self):
         with tempfile.TemporaryDirectory() as directory:

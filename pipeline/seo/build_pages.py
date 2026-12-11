@@ -38,7 +38,11 @@ HOUSE_OFFERS_PATHS = (Path(__file__).resolve().parents[1] / ".cache" / "house_of
 PROMO_SITE = "schoolsinreach"
 PROMO_TAGS = ("parents", "uk-households")
 PROMO_MIN_COUNCIL_SCHOOLS = 10  # smaller council pages are too thin to carry it
-LABS_FOOTER = '<p class="labs-links">More from Hammant Labs: <a href="https://www.termminder.com/">TermMinder</a> (school term dates) · <a href="https://www.binminder.co.uk/">BinMinder</a> (bin collection reminders) · <a href="https://hammantlabs.com/">Hammant Labs</a></p>'
+LABS_FOOTER = '<p class="labs-links">More from Hammant Labs: <a href="https://www.termminder.com/">TermMinder</a> (school term dates) · <a href="https://www.binminder.co.uk/">BinMinder</a> (bin collection reminders) · <a href="https://my11plustutor.co.uk/">My 11+ Tutor</a> (free 11+ practice) · <a href="https://hammantlabs.com/">Hammant Labs</a></p>'
+# Selective (grammar) school pages in England: our own free practice app, labelled as ours.
+ELEVEN_PLUS_PRACTICE = ('<p class="note">Preparing for the 11+? <a href="https://my11plustutor.co.uk/">My 11+ Tutor</a>, '
+                        'also from Hammant Labs, is a free practice app for iPhone and iPad, with no adverts and no account. '
+                        'No iPhone or iPad? <a href="https://my11plustutor.co.uk/practice/">Practise free in your browser</a>.</p>')
 
 NATIONS = ("England", "Scotland", "Wales", "Northern Ireland")
 SITEMAP_LIMIT = 45_000
@@ -541,11 +545,14 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
     if headline:
         opening += " Latest Ofsted inspection" + (f" ({inspection_date})" if inspection_date else "") + f": {headline}."
     policy = s.get("admissions_policy") or ""
-    if s.get("selective") is True or (re.search(r"selective", policy, re.I) and not re.search(r"non.selective", policy, re.I)):
+    selective = s.get("selective") is True or (re.search(r"selective", policy, re.I) and not re.search(r"non.selective", policy, re.I))
+    if selective:
         opening += " It is listed as selective (grammar); check its entrance assessment requirements." if council["nation"] == "Northern Ireland" else " It is listed as selective; check the school’s grammar / 11+ entrance requirements."
     elif s.get("selective") is False or re.search(r"non.selective", policy, re.I):
         opening += " It is listed as non-selective."
     body = f'<h1>{esc(name)}</h1><p class="lead">{esc(opening)}</p>'
+    if selective and council["nation"] == "England":
+        body += ELEVEN_PLUS_PRACTICE
     if council["nation"] == "Scotland":
         body += '<p class="note">The age range is derived from the school’s published departments. Pupil rolls exclude nursery/early learning children. Inspections are by Education Scotland, not Ofsted.</p>'
     elif council["nation"] == "Wales":

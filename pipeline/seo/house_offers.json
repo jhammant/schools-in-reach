@@ -95,6 +95,24 @@
       }
     },
     {
+      "id": "my11plustutor-free",
+      "product": "my11plustutor",
+      "audiences": [
+        "parents"
+      ],
+      "show_on": [
+        "schoolsinreach"
+      ],
+      "priority": 10,
+      "headline": "Free 11+ practice",
+      "text": "My 11+ Tutor is a free 11+ practice app for iPhone and iPad: 14,854 questions with worked explanations and timed mock exams, with nothing to buy and no account.",
+      "cta": "Practise for the 11+ free",
+      "url": "https://my11plustutor.co.uk/",
+      "links": {
+        "schoolsinreach": "https://my11plustutor.co.uk/?utm_source=schoolsinreach&utm_medium=house-promo&utm_campaign=my11plustutor-free"
+      }
+    },
+    {
       "id": "schoolsinreach-chances",
       "product": "schoolsinreach",
       "audiences": [
