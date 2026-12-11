@@ -243,22 +243,39 @@ class BuildTest(unittest.TestCase):
         return text[start:text.index("</aside>", start) + len("</aside>")]
 
     def test_indexable_school_pages_carry_one_house_offer_after_the_school_facts(self):
-        # Arrange: 100001 links its TermMinder page already, so it is offered BinMinder.
+        # Arrange: 100001 links its TermMinder page already, so it is offered BinMinder or My 11+ Tutor.
         text = self.path(100001).read_text()
+        page_path = "/" + self.path(100001).parent.relative_to(self.site).as_posix() + "/"
+        expected = seo.house_promo.pick(seo.load_house_offers(), "schoolsinreach", seo.PROMO_TAGS, page_path, ["termminder"])["id"]
 
         # Act
         block = self.promo(text)
 
         # Assert
         self.assertEqual(text.count('class="house-promo"'), 1)
-        self.assertIn('data-offer="binminder-reminders"', block)
+        self.assertIn(expected, ("binminder-reminders", "my11plustutor-free"))
+        self.assertIn(f'data-offer="{expected}"', block)
         self.assertIn("Also from the maker of Schools in Reach", block)
-        self.assertIn("https://www.binminder.co.uk/?utm_source=schoolsinreach&amp;utm_medium=house-promo"
-                      "&amp;utm_campaign=binminder-reminders&amp;utm_content=school-page", block)
+        self.assertIn(f"?utm_source=schoolsinreach&amp;utm_medium=house-promo&amp;utm_campaign={expected}&amp;utm_content=school-page", block)
         self.assertLess(text.index('id="term-dates"'), text.index(block))
         self.assertLess(text.index(block), text.index("<h2>Nearby schools"))
         self.assertLess(text.index(seo.ad_slot("schoolAfterAdmissions")), text.index(block))
         self.assertLess(text.index(block), text.index(seo.ad_slot("schoolFooter")))
+
+    def test_selective_school_pages_in_england_point_to_free_11_plus_practice(self):
+        # Arrange: 100004 becomes a grammar school; 100001 stays non-selective.
+        data = json.loads((self.site / "data/la/999/schools.json").read_text())
+        for school in data["schools"]:
+            if school["urn"] == 100004:
+                school["selective"] = True
+        self.write("data/la/999/schools.json", data)
+
+        # Act
+        seo.build(self.site, sitemap_limit=1)
+
+        # Assert
+        self.assertIn(seo.ELEVEN_PLUS_PRACTICE, self.path(100004).read_text())
+        self.assertNotIn("my11plustutor.co.uk/practice/", self.path(100001).read_text())
 
     def test_a_school_page_without_a_termminder_link_can_be_offered_termminder(self):
         # Arrange
@@ -268,9 +285,9 @@ class BuildTest(unittest.TestCase):
         # Act
         block = self.promo(self.path(100004).read_text())
 
-        # Assert: TermMinder and BinMinder tie here, and the page path settles it the same way every build.
+        # Assert: TermMinder, BinMinder and My 11+ Tutor tie here, and the page path settles it the same way every build.
         expected = seo.house_promo.pick(feed, "schoolsinreach", seo.PROMO_TAGS, page_path)["id"]
-        self.assertIn(expected, ("termminder-term-dates", "binminder-reminders"))
+        self.assertIn(expected, ("termminder-term-dates", "binminder-reminders", "my11plustutor-free"))
         self.assertIn(f'data-offer="{expected}"', block)
         self.assertIn("utm_source=schoolsinreach", block)
 
