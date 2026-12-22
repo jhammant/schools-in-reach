@@ -51,11 +51,12 @@
        each year and close on 15 January"; offers for "primary schools on 16 April") and the September 2027 timetable at
        https://education.hackney.gov.uk/content/primary-dates?guidebook=188 ("Friday 15 January 2027 | Closing date for on time
        applications"; "Friday 16 April 2027 | National Offer Day"). -->
-  <h1>Primary school applications: apply by 15 January 2027</h1>
-  <p class="lead">If your child starts Reception in September 2027, you apply once, through your own council, by 15 January 2027. Here is what to do before then, and what happens after.</p>
+  <h1>Primary school applications: <span data-before-close="2027-01-15">apply by 15 January 2027</span><span data-after-close="2027-01-15" hidden>the 15 January deadline has passed, but you can still apply</span></h1>
+  <p class="lead" data-before-close="2027-01-15">If your child starts Reception in September 2027, you apply once, through your own council, by 15 January 2027. Here is what to do before then, and what happens after.</p>
+  <p class="lead" data-after-close="2027-01-15" hidden>If your child starts Reception in September 2027, the deadline in England was 15 January 2027. If you missed it, you can still apply late, through your own council. Do it now: here is how, and what happens after.</p>
 
   <div class="dates">
-    <p><strong>Deadline:</strong> 15 January 2027, for September 2027 entry in England.</p>
+    <p><strong>Deadline:</strong> 15 January 2027, for September 2027 entry in England.<span data-after-close="2027-01-15" hidden> It has passed, so your application will be late.</span></p>
     <p><strong>Offer day:</strong> 16 April 2027. Your council tells you which school has offered a place.</p>
     <p class="muted-note">Scotland, Wales and Northern Ireland have their own timetables: check your council or education authority.</p>
   </div>
@@ -75,13 +76,17 @@
   <p>Faith schools often need a supplementary form, sent to the school itself, sometimes with a signature from a minister. These can have their own deadlines, so check each school's website now.</p>
 
   <h2>Check the details before you submit</h2>
-  <p>A wrong date of birth or a missing flat number can quietly cost a place, because everything is measured from your address. Submit before the deadline and keep the confirmation email. Late applications are usually considered after on-time ones; check your council's policy.</p>
+  <p>A wrong date of birth or a missing flat number can quietly cost a place, because everything is measured from your address. <span data-before-close="2027-01-15">Submit before the deadline</span><span data-after-close="2027-01-15" hidden>Submit as soon as you can</span> and keep the confirmation email. Late applications are usually considered after on-time ones; check your council's policy.</p>
 
   <h2>After you apply</h2>
-  <p>On 16 April 2027 your council tells you the result. Accept the offer by the date it gives, even if you hope for a waiting-list place somewhere higher on your list. Accepting does not remove you from those waiting lists.</p>
+  <p>On 16 April 2027 your council tells you the result.<span data-after-close="2027-01-15" hidden> If you applied late, your answer may come after that.</span> Accept the offer by the date it gives, even if you hope for a waiting-list place somewhere higher on your list. Accepting does not remove you from those waiting lists.</p>
 
   <p>For secondary schools, and for the full walkthrough of the council form, see <a href="apply.html">how to apply for a school place</a>.</p>
 </main>
+<script type="module">
+  import { showByDate } from "./js/deadlines.js";
+  showByDate();
+</script>
 <script type="module" src="js/page-analytics.js"></script>
 </body>
 </html>

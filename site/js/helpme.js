@@ -2,6 +2,7 @@ import { $, $$, esc, fmt } from "./util.js";
 import { state, on, matchesPhase, admissionsFor, laForDistrict, isFaithSchool, laName , isSelectiveSchool } from "./state.js";
 import { chanceModel, chanceAt, RULE_CAVEATS } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
+import { hasClosed } from "./deadlines.js";
 
 const CSS = "css/welcome.css";
 
@@ -239,7 +240,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
       items.push(`<li><b>Contact your council's admissions team</b> to ask which schools near you have space right now.</li>`);
       items.push(`<li><b>Make an in-year application</b>. You can do this at any time of year.</li>`);
       items.push(`<li><b>Ask to join waiting lists</b> for the schools you'd love. Places often come up during the year.</li>`);
-    } else if (e && e.deadline < today) {
+    } else if (e && hasClosed(e.deadline, today)) {
       items.push(`<li><b>Apply as soon as you can</b> through your council. Late applications are still considered.</li>`);
       items.push(`<li><b>National Offer Day, ${fmtDate(e.offerDay)}</b>: on-time applications hear first, and late ones follow.</li>`);
     } else if (e) {
@@ -300,14 +301,14 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
           const primary = computeEntry(Number(month.value), Number(year.value), "primary");
           const secondaryStart = new Date(computeEntry(Number(month.value), Number(year.value), "secondary").entryYear, 8, 1);
           const threeYears = 3 * 365 * 864e5;
-          const pick = primary.deadline >= today ? "primary" : secondaryStart - today < threeYears ? "secondary" : "primary";
+          const pick = !hasClosed(primary.deadline, today) ? "primary" : secondaryStart - today < threeYears ? "secondary" : "primary";
           radios.forEach((r) => { r.checked = r.value === pick; });
         }
         entry = computeEntry(Number(month.value), Number(year.value), [...radios].find((r) => r.checked)?.value || "primary");
         const starts = new Date(entry.entryYear, 8, 1);
         let note = "";
         if (starts < today) note = `<p>That start date has already passed. If your child is already at school and you'd like them to move, you can make an <strong>in-year application</strong> to your council at any time. Schools with space can offer a place straight away.</p>`;
-        else if (entry.deadline < today) note = `<p>The on-time deadline has passed, but you can still apply. Your council will explain how late applications are handled, and it's worth applying as soon as you can.</p>`;
+        else if (hasClosed(entry.deadline, today)) note = `<p>The on-time deadline has passed, but you can still apply. Your council will explain how late applications are handled, and it's worth applying as soon as you can.</p>`;
         box.innerHTML = `<div class="helpme-card">
           <b>Your child ${starts < today ? "started" : "starts"} ${entry.phase === "primary" ? "Reception" : "secondary school"} in September ${entry.entryYear}.</b>
           ${note || `<p>Applications open around ${fmtDateShort(entry.applyFrom)} and close on <strong>${fmtDate(entry.deadline)}</strong>.</p>

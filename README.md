@@ -244,6 +244,13 @@ on 16 January, 2 March and 17 April 2027 to move to the next date. For the follo
 replace the file's dates with newly checked ones and their sources; never roll them forward
 by arithmetic. Without the file, pages carry no season wording.
 
+The hand-written pages (`index.html`, `primary.html`, `apply.html`) carry the wording for both
+sides of the Reception deadline, and `site/js/deadlines.js` shows the right one from the
+visitor's date: `data-before-close="2027-01-15"` up to the end of that day, `data-after-close`
+from the next. Their titles and descriptions, and the line in `llms.txt`, are static: change
+them in the 16 January deploy. The My plan timeline (`site/js/timeline.js`) works its dates out
+from today's and moves to the next intake on 1 September.
+
 ### IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia)
 
 `pipeline/seo/indexnow.py` notifies IndexNow engines about both sites' pages. Set
