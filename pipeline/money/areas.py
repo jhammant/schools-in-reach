@@ -11,7 +11,8 @@ Two jobs:
 * build_areas(...): for England, each region, each council, each constituency and each
   academy trust, the yearly picture: how many schools, pupils, deficits, the median
   per-pupil figures (cash and real terms), split into all / council-run (CFR returns) /
-  academy (AAR returns), plus the council's high-needs (DSG) balance per pupil, and a
+  academy (AAR returns), plus the council's Dedicated Schools Grant balance (all four
+  blocks) per pupil with its denominator and provisional years, and a
   national parents' association (PTA) summary.
 
 Combined series. CFR years run April to March and AAR years September to August, and
@@ -52,6 +53,7 @@ import argparse
 import bisect
 import json
 import math
+import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import date
@@ -118,6 +120,7 @@ S_KEYS = ["schools", "in_deficit", "in_deficit_pct", "heading", "deficit_total",
           "income_pp_median", "spend_pp_median", "grant_pp_median", "pta_pp_median", "pta_schools", "donations_pp_median",
           "statuses", "gov_pp_median", "gov_rpp_median", "spend_rpp_median", "reserve_median_rpp", "fsm_pct", "pupils"]
 HOLD_ABOVE = 500_000         # a parents' association with a year's income above this is held for review
+HELD = "reserve_held_by_trust"  # status.py's sixth status: its own zero reserve stays out of reserve medians
 TOP_PTA = 20                 # biggest fundraisers kept, by total and by per pupil
 
 
@@ -577,15 +580,14 @@ def end_year_of(label):
 
 
 def local_pta_year(period_end, source):
-    """School year label ("2022-23") holding a charity return that ended period_end ("YYYY-MM").
-    Council-run (CFR) years run April to March, academy (AAR) years September to August."""
+    """School year label ("2022-23") holding a charity return that ended period_end ("YYYY-MM"): the academic year
+    (September to August) it ends in, for every school (series.pta_year's rule)."""
     text = str(period_end or "")
     try:
         year, month = int(text[:4]), int(text[5:7])
     except ValueError:
         return None
-    first_month = 9 if str(source).upper() == "AAR" else 4
-    start = year if month >= first_month else year - 1
+    start = year if month >= 9 else year - 1
     return f"{start}-{(start + 1) % 100:02d}"
 
 
@@ -634,23 +636,24 @@ def held_back(charity):
 def school_pta(years, charities):
     """{(year label, source): {"income", "spend", "by_charity": {number: income}, "names": {number: name},
     "confidence"}} for one school's PTAs, by the school-year rule (module docstring). Shared
-    charities count 1 / (1 + len(shared_with)) here. Held-back charities are skipped."""
+    charities count 1 / (1 + len(shared_with)) here. Distinct period ends in one school year
+    are summed, with repeated period ends counted once, as in series._pta. Held-back charities are skipped."""
     out = {}
     for charity in charities or []:
         if held_back(charity):
             continue
         share = 1 + len(charity.get("shared_with") or [])
         number = charity.get("charity_number")
-        seen = set()
+        returns = {}
         for h in charity.get("history") or []:
-            end = str(h.get("period_end") or "")[:7]
-            if h.get("income") is None or not end:
-                continue
+            end = str(h.get("period_end") or "")
+            if h.get("income") is not None and end:
+                returns[end] = h  # the last entry for an actual period end wins, as in series._pta
+        for end, h in returns.items():
             source = return_source(end, years)
             label = pta_year(end, source)
-            if not label or label in seen:  # two returns in one school year: keep the first listed (newest)
+            if not label:
                 continue
-            seen.add(label)
             slot = out.setdefault((label, source), {"income": 0.0, "spend": None, "by_charity": {}, "names": {},
                                                     "confidence": "high"})
             slot["income"] += h["income"] / share
@@ -712,7 +715,8 @@ def school_years(rows, charities):
         def pp(value):
             return value / pp_pupils if value is not None and pp_pupils else None
 
-        reserve_ok = not suspect & {"revenue_reserve", "revenue_reserve_incl_trust_share"}
+        # An academy whose trust holds the reserve has an own reserve of zero that says nothing about it.
+        reserve_ok = not suspect & {"revenue_reserve", "revenue_reserve_incl_trust_share"} and point["status"] != HELD
         reserve_pp = point["reserve_pp"] if reserve_ok and pp_pupils else None
         gov = government_funding(r, suspect)
         spend = _usable(r, "total_expenditure", suspect)
@@ -724,7 +728,8 @@ def school_years(rows, charities):
             "grant_pp": pp(_usable(r, "grant_funding", suspect)),
             "gov_pp": pp(gov), "gov_rpp": pp(_real(gov, r)), "spend_rpp": pp(_real(spend, r)),
             "reserve_rpp": pp(_real(point["reserve"], r)) if reserve_pp is not None else None,
-            "pta_pp": pp(own_pta["income"]) if own_pta else None,
+            # A federation lead's pupils are the whole federation's; its parents' association is one school's.
+            "pta_pp": pp(own_pta["income"]) if own_pta and r.get("federated") != "Lead school" else None,
             "donations_pp": pp(_usable(r, "donations_revenue", suspect)),
             "fsm_pct": _usable(r, "fsm_pct", suspect),
             "trust": (r.get("trust") or "").strip() or None, "company_number": r.get("company_number"),
@@ -741,7 +746,9 @@ def summarise(entries):
         return {k: (n if k == "schools" else None) for k in S_KEYS}
     deficits = [e for e in entries if e["reserve"] is not None and e["reserve"] < 0]
     deficit_total = sum(e["reserve"] for e in deficits)
-    deficit_pupils = sum(e["pupils"] or 0 for e in deficits)
+    # Per pupil only over returns whose pupils match the money (a federation lead's combined return does not).
+    counted = [e for e in deficits if e.get("pp_pupils", e["pupils"])]
+    deficit_pupils = sum(e.get("pp_pupils", e["pupils"]) for e in counted)
     pta = [e["pta_pp"] for e in entries if e.get("pta_pp") is not None]
 
     def med(key):
@@ -753,7 +760,7 @@ def summarise(entries):
         "in_deficit_pct": round(100 * len(deficits) / n, 1),
         "heading": sum(1 for e in entries if e["status"] == "heading_for_deficit"),
         "deficit_total": deficit_total,
-        "deficit_pp": deficit_total / deficit_pupils if deficit_pupils else None,
+        "deficit_pp": sum(e["reserve"] for e in counted) / deficit_pupils if deficit_pupils else None,
         "reserve_median_pp": med("reserve_pp"),
         "income_pp_median": med("income_pp"),
         "spend_pp_median": med("spend_pp"),
@@ -821,11 +828,27 @@ def fill_area(area, items, combined_last):
     area["dsg_pupils_by_year"] = carried_pupils(rolls)
 
 
-def fill_dsg(area, values):
+def dsg_provisional(dsg):
+    """Years la_dsg.json marks provisional: an explicit 'provisional' list, else each source note that starts with
+    a year and calls it provisional ('2025-26 is the newest year: ... treat as provisional.')."""
+    years = {str(y) for y in (dsg or {}).get("provisional") or []}
+    for note in (((dsg or {}).get("source") or {}).get("notes") or []):
+        m = re.match(r"(\d{4}-\d{2})\b", str(note))
+        if m and "provisional" in str(note).lower():
+            years.add(m.group(1))
+    return years
+
+
+def fill_dsg(area, values, provisional=()):
+    """area['dsg'][year] = {'balance', 'per_pupil', 'pupils' (the denominator: pupils at the area's schools on
+    the site that year, carried forward one year), plus 'provisional': True where the source says so}."""
     pupils = area["dsg_pupils_by_year"]
     for year, balance in sorted((values or {}).items()):
         roll = pupils.get(year)
-        area["dsg"][year] = {"balance": balance, "per_pupil": balance / roll if balance is not None and roll else None}
+        area["dsg"][year] = {"balance": balance, "per_pupil": balance / roll if balance is not None and roll else None,
+                             "pupils": roll or None}
+        if year in provisional:
+            area["dsg"][year]["provisional"] = True
 
 
 def trust_key(entry, register_trust):
@@ -1012,6 +1035,7 @@ def build_areas(history_rows_by_urn, schools, pta, dsg, data_root, constituencie
     combined_last = max((e["year"] for items in buckets.values() for entries, _ in items for e in entries
                          if e["source"] == "AAR"), default=None)
     out = {"england": None, "regions": {}, "councils": {}, "constituencies": {}}
+    provisional = dsg_provisional(dsg)
     for (kind, key), items in buckets.items():
         area = new_area(names[(kind, key)])
         fill_area(area, items, combined_last)
@@ -1020,7 +1044,7 @@ def build_areas(history_rows_by_urn, schools, pta, dsg, data_root, constituencie
             values = ((dsg.get("las") or {}).get(key) or {}).get("values")
         elif kind == "england":
             values = dsg.get("england")
-        fill_dsg(area, values)
+        fill_dsg(area, values, provisional)
         if kind == "england":
             out["england"] = area
         else:
@@ -1037,6 +1061,8 @@ def pta_record(school, code, la, rows, entries, charities, band_ctx):
     """One school's PTA years for build_pta, each with that year's pupils (None when the school
     has no return for it, so no per-pupil figure is made up)."""
     by_key = {(e["year"], e["source"]): e for e in entries}
+    # A federation lead's combined return counts the whole federation's pupils, never this one school's PTA's.
+    federation = {label_of(r) for r in rows if r.get("federated") == "Lead school"}
     years, tags = {}, {}
     for (label, source), slot in sorted(school_pta(health.full_years(rows), charities).items()):
         entry = by_key.get((label, source))
@@ -1050,7 +1076,7 @@ def pta_record(school, code, la, rows, entries, charities, band_ctx):
         own["names"].update(slot["names"])
         if slot["confidence"] != "high":
             own["confidence"] = "medium"
-        if entry and entry["pp_pupils"]:
+        if entry and entry["pp_pupils"] and label not in federation:
             own["pupils"] = entry["pp_pupils"]
         tags[label] = {"governance": "academy" if source == "AAR" else "council-run",
                        "admissions": admissions_tag(school),

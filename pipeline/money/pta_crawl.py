@@ -55,6 +55,9 @@ MAX_CRAWL_DELAY = 30.0   # a robots.txt Crawl-delay is honoured up to this in th
 TIMEOUT = 10
 RETRY_TIMEOUT = 20       # one more try, after the main pass, for homepages that timed out
 MAX_PAGES = 6            # HTML pages per school; robots.txt and redirect hops are requests, not pages
+SLOW_MAX_PAGES = 3       # in the slow lane (Crawl-delay above MAX_CRAWL_DELAY): homepage, PTA page and one more
+SLOW_WORKERS = 96        # slow-lane threads spend nearly all their time waiting out a Crawl-delay, so every slow
+                         # site gets its own and they wait in parallel; each host still sees one request per delay
 MAX_REDIRECTS = 5
 MAX_BYTES = 2_000_000
 MAX_SCRIPT = 500_000     # script text kept per page, for Wix-style JSON and JSON-LD
@@ -1272,7 +1275,8 @@ def crawl_group(group, fetcher, registry, shared=None, *, lane="main", timeout=N
         return all(classify(candidates, registry, s, shared=on_shared_site, domains=domains).accepted for s in group)
 
     tally = Counter()
-    site = crawl_site(url, fetcher, enough, timeout=timeout, slow=lane == "slow", tally=tally)
+    site = crawl_site(url, fetcher, enough, SLOW_MAX_PAGES if lane == "slow" else MAX_PAGES, timeout=timeout,
+                      slow=lane == "slow", tally=tally)
     verdicts = [classify(site.candidates, registry, s, shared=on_shared_site, domains=site.domains) for s in group]
     sibling = {h["charity_number"] for v in verdicts for h in v.accepted}   # a federation partner's own PTA
     home_err = next((p["err"] for p in reversed(site.trail) if p["kind"].startswith("home")), None)
@@ -1327,6 +1331,17 @@ def _atomic_write(path, data):
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def _write_if_changed(path, data):
+    """_atomic_write, unless the file already says the same with another "generated" time: its modification time then
+    keeps telling the morning deploy when the content last changed."""
+    try:
+        old = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    if not isinstance(old, dict) or dict(old, generated=None) != dict(json.loads(json.dumps(data)), generated=None):
+        _atomic_write(path, data)
 
 
 def _atomic_lines(path, rows):
@@ -1397,7 +1412,8 @@ def is_final(line) -> bool:
 
 
 def write_outputs(out, latest) -> dict:
-    """pta_crawl.json, pta_crawl_review.json and the state file, rebuilt from the journal's latest lines."""
+    """pta_crawl.json, pta_crawl_review.json and the state file, rebuilt from the journal's latest lines; a file
+    whose content has not changed is left alone."""
     found = {urn: line["hits"] for urn, line in latest.items() if line.get("hits")}
     review = {urn: line["review"] for urn, line in latest.items() if line.get("review")}
     kept, held = split_widespread(found)
@@ -1410,27 +1426,29 @@ def write_outputs(out, latest) -> dict:
             "requests": sum(line.get("requests") or 0 for line in latest.values()),
             "held_schools": len(held), "review_schools": len(review),
             "tls_unverified": sum(1 for line in latest.values() if line.get("tls_unverified"))}
-    _atomic_write(out, {"generated": now, "user_agent": USER_AGENT, "meta": meta,
-                        "schools": {urn: kept[urn] for urn in sorted(kept)}})
-    _atomic_write(review_path(out), {
+    _write_if_changed(out, {"generated": now, "user_agent": USER_AGENT, "meta": meta,
+                            "schools": {urn: kept[urn] for urn in sorted(kept)}})
+    _write_if_changed(review_path(out), {
         "generated": now,
         "note": ("Charity numbers that pass the register, parents'-association and PTA-wording checks on a school's "
                  "website but do not agree with that school's name, postcode or domain. For a person to check; "
                  "never merged."),
         "schools": {urn: review[urn] for urn in sorted(review)}})
     failed = sorted(set(by["error"]) | set(by["incomplete"]) | set(by["slow"]) | set(by["crawler_error"]))
-    _atomic_write(state_path(out), {"generated": now, "no_pta": sorted(by["no_pta"]), "robots": sorted(by["robots"]),
-                                    "blocked": sorted(by["blocked"]), "skipped": sorted(by["skipped"]),
-                                    "review": sorted(by["review_only"]), "failed": failed, "held": held})
+    _write_if_changed(state_path(out), {"generated": now, "no_pta": sorted(by["no_pta"]), "robots": sorted(by["robots"]),
+                                        "blocked": sorted(by["blocked"]), "skipped": sorted(by["skipped"]),
+                                        "review": sorted(by["review_only"]), "failed": failed, "held": held})
     return {"kept": kept, "held": held, "review": review, "outcomes": outcomes, "failed": failed}
 
 
 # --------------------------------------------------------------------- run
 
 def _pool_sizes(workers) -> tuple[int, int]:
-    """(main, slow lane) threads: a sixth for the slow lane, never more than MAX_WORKERS in all."""
+    """(main, slow lane) threads: five sixths of workers (at most MAX_WORKERS) fetch at full pace; the slow lane,
+    present from six workers up, gets SLOW_WORKERS threads that mostly sleep through Crawl-delays, so slow sites
+    wait in parallel instead of four at a time (76 sites asking 12,000 s between requests took weeks that way)."""
     workers = max(1, min(int(workers), MAX_WORKERS))
-    return workers - workers // 6, workers // 6
+    return workers - workers // 6, SLOW_WORKERS if workers // 6 else 0
 
 
 def _on_signals(stop, log):

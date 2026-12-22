@@ -2,12 +2,17 @@
    Pure helpers are exported as globalThis.MoneyApp (loadable under node for tests); DOM wiring
    runs only in a browser. All data goes through textContent: no HTML built from strings of data.
 
-   Reads: /assets/glossary.json, /data/search.json, /data/s/<urn>.json, /data/sx/<urn>.json (a school's
+   Reads: /assets/glossary.json, /data/search.json, /data/fundraising.json, /data/s/<urn>.json, /data/sx/<urn>.json (a school's
           SERIES, for data-drill="/data/sx/<urn>.json#m:<metric>"), /data/a/<id>.json,
-          /data/postcodes/<district>.json (optional, 404 = no suggestions).
-   Tables: table[data-sortable] sorts by column; a preceding .table-filters[data-filters] filters rows by
-          their [data-tags] (group:value slugs); rows of pinned schools move to the top on load.
-   Stores: localStorage moneyAudience ("parent"|...), moneyPinned ([{type,id,name,p}]).
+          /data/postcodes/<district>.json (a 404 = no suggestions; deploy/money/check_site.py requires them).
+          A full postcode goes to api.postcodes.io only when Search is pressed (/search/), never while typing.
+   Search: forgiving (searchMatches): typos, apostrophes, St/Saint, & / and, a URN or council code, "schools in
+          Hackney"; a failed index request is retried on the next search.
+   Tables: table[data-sortable] sorts by column (header buttons, plus a Sort by select for phones); a preceding
+          .table-filters[data-filters] filters rows by their [data-tags] (group:value slugs); rows of pinned
+          schools move to the top on load.
+   Menu: button.menu-toggle (site.MENU_BUTTON) opens and closes the nav on a phone.
+   Stores: localStorage moneyAudience ("parent"|... or null once cleared), moneyPinned ([{type,id,name,p}]).
    Imports: Schools in Reach's localStorage "shortlist" and "plan" (arrays of URNs). */
 (function (root) {
   "use strict";
@@ -63,34 +68,298 @@
   function norm(s) {
     return String(s == null ? "" : s).toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
   }
-  // Ranking: name prefix > every query word is a word prefix in the name > substring (name or sub);
-  // ties broken by type (school, council, constituency, trust), then shorter name, then index order.
-  function rankSearch(rows, q, limit) {
+  // Search text, forgiving: case, accents, apostrophes and punctuation are ignored, "&" reads as "and", "C of E" as
+  // "CofE", and "St" / "St." and "Saint" match each other. Each row is folded once (cached per row object), so a
+  // keystroke over the 27,000-entry index compares prepared strings only.
+  var ALIASES = { st: "saint", saint: "st" };
+  function fold(s) {
+    return norm(s).replace(/['’‘`]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim().replace(/\bc of e\b/g, "cofe");
+  }
+  function withAliases(list) {
+    var out = list.slice();
+    list.forEach(function (t) { if (ALIASES[t]) out.push(ALIASES[t]); });
+    return out;
+  }
+  function canonical(list) { return list.map(function (t) { return t === "st" ? "saint" : t; }).join(" "); }
+  var folded = typeof WeakMap === "function" ? new WeakMap() : null;
+  function prepRow(r) {
+    var p = folded && folded.get(r);
+    if (p) return p;
+    var name = fold(r.name), sub = fold(r.sub), nt = name ? name.split(" ") : [], st = sub ? sub.split(" ") : [];
+    p = { name: name, canon: canonical(nt), full: sub ? name + " " + sub : name, nt: withAliases(nt), st: withAliases(st) };
+    if (folded) folded.set(r, p);
+    return p;
+  }
+  // Optimal string alignment distance (insertions, deletions, substitutions and swapped neighbours), or max + 1 as soon
+  // as it must be more than max.
+  function editDistance(a, b, max) {
+    if (a === b) return 0;
+    var n = a.length, m = b.length, i, j;
+    if (Math.abs(n - m) > max) return max + 1;
+    var before = null, prev = [], cur;
+    for (j = 0; j <= m; j++) prev[j] = j;
+    for (i = 1; i <= n; i++) {
+      cur = [i];
+      var low = i;
+      for (j = 1; j <= m; j++) {
+        var v = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1));
+        if (before && j > 1 && a.charCodeAt(i - 1) === b.charCodeAt(j - 2) && a.charCodeAt(i - 2) === b.charCodeAt(j - 1)) v = Math.min(v, before[j - 2] + 1);
+        cur[j] = v;
+        if (v < low) low = v;
+      }
+      if (low > max) return max + 1;
+      before = prev;
+      prev = cur;
+    }
+    return prev[m] > max ? max + 1 : prev[m];
+  }
+  // Typos allowed in a word: none in three letters or fewer, one in four to six, two from seven.
+  function typos(w) { return w.length >= 7 ? 2 : w.length >= 4 ? 1 : 0; }
+  // Words that say "an area" rather than name one: "schools in Hackney", "Hackney council", "London Borough of Hackney".
+  var AREA_WORDS = { schools: 1, school: 1, in: 1, near: 1, around: 1, council: 1, borough: 1, county: 1, of: 1, the: 1, area: 1,
+                     local: 1, authority: 1, london: 1, constituency: 1, primary: 1, secondary: 1 };
+  var tokenLists = typeof WeakMap === "function" ? new WeakMap() : null;
+  // Every distinct name and place word in pool (the rows of the given types), kept per rows array and types.
+  function tokenList(rows, key, pool) {
+    var byKey = tokenLists && tokenLists.get(rows);
+    if (byKey && byKey[key]) return byKey[key];
+    var seen = Object.create(null), list = [];
+    pool.forEach(function (r) {
+      var p = prepRow(r);
+      p.nt.concat(p.st).forEach(function (t) { if (t && !seen[t]) { seen[t] = 1; list.push(t); } });
+    });
+    if (tokenLists) { byKey = byKey || {}; byKey[key] = list; tokenLists.set(rows, byKey); }
+    return list;
+  }
+  // {token: typos} for the index words within a query word's allowance; the last word may still be being typed, so
+  // it also matches the start of a longer word. At most 60 per word, closest first.
+  function closeWords(w, list, last) {
+    var k = typos(w), found = [];
+    if (!k) return null;
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i], d = editDistance(w, t, k);
+      if (last && t.length > w.length && d > 0) d = Math.min(d, editDistance(w, t.slice(0, w.length), k));
+      if (d <= k) found.push([t, d]);
+    }
+    found.sort(function (a, b) { return a[1] - b[1]; });
+    var out = Object.create(null);
+    found.slice(0, 60).forEach(function (f) { out[f[0]] = f[1]; });
+    return out;
+  }
+  function typeRank(r) { return TYPE_ORDER[r.t] == null ? 9 : TYPE_ORDER[r.t]; }
+  // Does some word in toks start with w?
+  function starts(w, toks) {
+    for (var i = 0; i < toks.length; i++) if (toks[i].indexOf(w) === 0) return true;
+    return false;
+  }
+  function allStart(ws, toks) {
+    for (var i = 0; i < ws.length; i++) if (!starts(ws[i], toks)) return false;
+    return true;
+  }
+  // fundraising finder and search: phase codes cost seven bytes per school in search.json.
+  var PHASES = ["other", "primary", "secondary", "special", "all_through", "nursery", "alternative_provision", "post16"];
+  var PHASE_NAMES = ["Other", "Primary", "Secondary", "Special", "All-through", "Nursery", "Alternative provision", "Post-16"];
+  var FUNDRAISING = { t: "finder", id: "fundraising", name: "Find what parents’ associations raise", sub: "PTAs, PTFAs and Friends of schools", p: "/ptfa/#fundraising-finder" };
+  function queryIntent(q) {
+    var text = fold(q), phase = "";
+    PHASES.slice(1).forEach(function (p) {
+      var term = p.replace(/_/g, " ");
+      if (new RegExp("\\b" + term + "\\b").test(text)) { phase = p; text = text.replace(new RegExp("\\b" + term + "\\b"), ""); }
+    });
+    if (phase) text = text.replace(/\b(schools?|in|near|around)\b/g, "").replace(/\s+/g, " ").trim();
+    return { phase: phase, text: text, postcode: parsePostcode(text) };
+  }
+  function rowPhase(r) { return PHASES[r.ph] || "other"; }
+  var FUND_COLUMNS = "id,c,b,lat,lon,income,pp,year,charities,flags,change";
+  var CHANGE_REASONS = ["", "only one year filed", "previous school year missing", "unusual year", "latest year still being filed", "different charities filed", "income unavailable"];
+  var SCHOOL_SORTS = ["name", "total", "pp", "change", "change_pct", "pupils"];
+  function defaultDirection(sort) { return sort === "name" || sort === "distance" ? "asc" : "desc"; }
+  function direction(state) { return state.dir === "asc" || state.dir === "desc" ? state.dir : defaultDirection(state.sort); }
+  function fundraisingRows(doc) {
+    if (!doc || doc.v !== 2 || !Array.isArray(doc.columns) || !Array.isArray(doc.rows) || !doc.councils || !doc.pupils
+        || doc.columns.join() !== FUND_COLUMNS
+        || doc.rows.some(function (r) {
+          if (!Array.isArray(r) || r.length !== 11 || !Array.isArray(r[8])) return true;
+          var c = r[10];
+          return Array.isArray(c) ? c.length !== 3 || !isNum(c[0]) || c.slice(1).some(function (n) { return n !== null && !isNum(n); })
+            : !Number.isInteger(c) || c < 1 || c >= CHANGE_REASONS.length;
+        })) return null;
+    var out = Object.create(null);
+    doc.rows.forEach(function (values) {
+      var r = {};
+      doc.columns.forEach(function (key, i) { r[key] = values[i]; });
+      out[String(r.id)] = r;
+    });
+    return out;
+  }
+  function withFundraising(rows, data, pupils) {
+    return rows.map(function (r) { return Object.assign({}, r, { fund: data && data[String(r.id)], pupils: pupils && pupils[String(r.id)] }); });
+  }
+  function sortValue(r, sort, point) {
+    var f = r.fund || {};
+    if (sort === "name") return r.name ? r.name : null;
+    if (sort === "pupils") return isNum(r.pupils) ? r.pupils : null;
+    if (sort === "distance") return point && isNum(f.lat) && isNum(f.lon) ? milesBetween(point, f) : null;
+    if (sort === "change" || sort === "change_pct") return Array.isArray(f.change) ? f.change[sort === "change" ? 0 : 1] : null;
+    var value = f[sort === "pp" ? "pp" : "income"];
+    return isNum(value) ? value : null;
+  }
+  function schoolOrder(a, b, state, point) {
+    var av = sortValue(a, state.sort, point), bv = sortValue(b, state.sort, point);
+    // Missing values stay last independently of direction; ties keep their input order.
+    if (av == null || bv == null) return (av == null ? 1 : 0) - (bv == null ? 1 : 0);
+    var order = typeof av === "string" ? av.localeCompare(bv, "en", { sensitivity: "base" }) : av - bv;
+    return direction(state) === "asc" ? order : -order;
+  }
+  function filterSearch(rows, state) {
+    var sorted = SCHOOL_SORTS.indexOf(state.sort) !== -1;
+    var active = state.phase || state.status || state.pta === "1" || sorted;
+    var out = rows.filter(function (r) {
+      return (!active || r.t === "school") && (!state.phase || rowPhase(r) === state.phase)
+        && (!state.status || (state.status === "unknown" ? !r.status : r.status === state.status))
+        && (state.pta !== "1" || !!r.fund);
+    });
+    if (sorted) out.sort(function (a, b) { return schoolOrder(a, b, state); });
+    else if (direction(state) === "asc") out.reverse();
+    return out;
+  }
+  function filterFundraisers(rows, state, point, councils) {
+    var out = rows.filter(function (r) {
+      var f = r.fund;
+      return f && (!state.region || (councils[f.c] || [])[1] === state.region)
+        && (!state.council || String(f.c) === state.council) && (!state.phase || rowPhase(r) === state.phase)
+        && (!state.band || String(f.b) === state.band)
+        && (!point || (isNum(f.lat) && isNum(f.lon) && milesBetween(point, f) <= 10));
+    });
+    return out.sort(function (a, b) { return schoolOrder(a, b, state, point); });
+  }
+  function searchState(query) {
+    var params = new URLSearchParams(query), state = {};
+    ["q", "phase", "status", "pta", "sort", "dir"].forEach(function (k) { state[k] = (params.get(k) || "").trim(); });
+    // A sort the page doesn't offer (an old or mistyped link) falls back to relevance rather than a blank select.
+    if (["relevance"].concat(SCHOOL_SORTS).indexOf(state.sort) === -1) state.sort = "";
+    state.dir = direction(state);
+    return state;
+  }
+  function finderState(query) {
+    var params = new URLSearchParams(query), state = {};
+    ["region", "council", "phase", "band", "postcode", "sort", "dir"].forEach(function (k) { state[k] = (params.get(k) || "").trim(); });
+    if (SCHOOL_SORTS.concat(["distance"]).indexOf(state.sort) === -1 || (state.sort === "distance" && !parsePostcode(state.postcode))) state.sort = "total";
+    state.dir = direction(state);
+    return state;
+  }
+  function incomeChangeText(f) {
+    var c = f.change;
+    if (!Array.isArray(c)) return "No change figure: " + (CHANGE_REASONS[c] || "income unavailable");
+    function movement(n) { return n ? (n > 0 ? "Up " : "Down ") + fmtExact(Math.abs(n)) : "No change (£0)"; }
+    var start = parseInt(f.year, 10) - 1, previous = start + "-" + String((start + 1) % 100).padStart(2, "0");
+    var percent = c[1] == null ? "percentage unavailable: previous income was zero or below" : (c[1] > 0 ? "+" : "") + c[1] + "%";
+    return movement(c[0]) + " (" + percent + ") on " + previous + (c[2] == null ? "" : " · " + movement(c[2]) + " per pupil");
+  }
+  function stateQuery(state) {
+    var params = new URLSearchParams();
+    Object.keys(state).forEach(function (k) { if (state[k]) params.set(k, state[k]); });
+    return params.toString();
+  }
+  function searchNextSteps(rows, q) {
+    var needle = fold(q), area = rows.filter(function (r) {
+      return (r.t === "council" || r.t === "constituency") && (" " + needle + " ").indexOf(" " + fold(r.name) + " ") !== -1;
+    }).sort(function (a, b) { return b.name.length - a.name.length; })[0];
+    var rest = area ? needle.replace(fold(area.name), "").trim() : needle;
+    var words = rest.split(" ").filter(function (w) { return w && !AREA_WORDS[w]; });
+    if (!words.length) words = [rest || needle];
+    var near = rows.filter(function (r) { return r.t === "school" && (!area || prepRow(r).st.join(" ").indexOf(fold(area.name)) === -1); })
+      .map(function (r) {
+        var tokens = prepRow(r).nt;
+        var score = words.reduce(function (sum, w) {
+          return sum + Math.min.apply(null, tokens.map(function (t) { return t.indexOf(w) === 0 ? 0 : editDistance(w, t, 3); }));
+        }, 0);
+        return { row: r, score: score };
+      }).sort(function (a, b) { return a.score - b.score || a.row.name.length - b.row.name.length; }).slice(0, 3).map(function (x) { return x.row; });
+    return { rows: (area ? [area] : []).concat(near, [{ t: "browse", name: "Browse by council", p: "/council/" }]),
+      message: area ? "Nothing called '" + rest + "' in " + area.name + ". Browse this area or try the closest names elsewhere."
+        : "Nothing found for '" + q + "'. Try these closest names, a postcode (for example E8 1AA), or browse by council." };
+  }
+  // Search rows (the /data/search.json shape) for q: {rows, fuzzy, urn}. Best first:
+  //   a URN or council code typed as digits (urn: true); the name exactly; the name's start; every word starting a word
+  //   of the name; an area typed with "schools in" / "council" around it; every word starting a word of the name or
+  //   its place, at least one in the name; the text anywhere in name or place.
+  // Only when nothing matches like that: names within a typo or two of every word (fuzzy: true, closest first).
+  // Ties: school, council, constituency, trust; then the shorter name; then index order. opts.types keeps those types.
+  function searchMatches(rows, q, limit, opts) {
     limit = limit || 8;
-    var needle = norm(q).trim().replace(/\s+/g, " ");
-    if (!needle || !Array.isArray(rows)) return [];
-    var words = needle.split(" ");
-    var hits = [];
+    var types = opts && Array.isArray(opts.types) ? opts.types : null;
+    var needle = fold(q), out = { rows: [], fuzzy: false, urn: false };
+    if (!needle || !Array.isArray(rows)) return out;
+    if (/^(pta|ptfa|pfa|fundraising|parents association|friends of)$/.test(needle) && (!types || types.indexOf("finder") !== -1)) {
+      out.rows = [FUNDRAISING]; return out;
+    }
+    var intent = queryIntent(q);
+    var words = needle.split(" "), canon = canonical(words), digits = /^\d{3,8}$/.test(needle) ? needle : null;
+    var core = words.filter(function (w) { return !AREA_WORDS[w]; }), areaWords = core.length && core.length < words.length ? core : null;
+    var areaCanon = areaWords ? canonical(areaWords) : null;
+    var hits = [], pool = [];
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
-      if (!r || !r.name) continue;
-      var name = norm(r.name), sub = norm(r.sub), score = 0;
-      if (name.indexOf(needle) === 0) score = 3;
-      else {
-        var tokens = name.split(/[^a-z0-9]+/);
-        if (words.every(function (w) { return tokens.some(function (t) { return t.indexOf(w) === 0; }); })) score = 2;
-        else if (name.indexOf(needle) !== -1 || (name + " " + sub).indexOf(needle) !== -1) score = 1;
-      }
-      if (score) hits.push({ row: r, score: score, i: i, name: name });
+      if (!r || !r.name || (types && types.indexOf(r.t) === -1)) continue;
+      if (intent.phase && r.t === "school" && rowPhase(r) !== intent.phase) continue;
+      pool.push(r);
+      var p = prepRow(r), score = 0;
+      if (digits && String(r.id) === digits && (r.t === "school" || r.t === "council")) score = 9;
+      else if (p.name === needle || p.canon === canon) score = 6;
+      else if (p.name.indexOf(needle) === 0 || p.canon.indexOf(canon) === 0) score = 5;
+      else if (allStart(words, p.nt)) score = 4;
+      else if (areaWords && (r.t === "council" || r.t === "constituency") && allStart(areaWords, p.nt)) score = areaCanon === p.canon ? 5.5 : 3.5;
+      else if (intent.phase && r.t === "school" && (!intent.text || allStart(intent.text.split(" "), p.nt.concat(p.st)))) score = 3;
+      else if (placed(words, p)) score = 2;
+      else if (p.full.indexOf(needle) !== -1) score = 1;
+      if (score) hits.push({ row: r, score: score, i: i, len: p.name.length });
     }
-    hits.sort(function (a, b) {
-      return b.score - a.score
-        || (TYPE_ORDER[a.row.t] == null ? 9 : TYPE_ORDER[a.row.t]) - (TYPE_ORDER[b.row.t] == null ? 9 : TYPE_ORDER[b.row.t])
-        || a.name.length - b.name.length
-        || a.i - b.i;
-    });
-    return hits.slice(0, limit).map(function (h) { return h.row; });
+    if (hits.some(function (h) { return h.score === 9; })) out.urn = true;
+    if (!hits.length && !digits) {
+      // Fuzzy: each word to the index words within its typo allowance, then rows where every word lands on the name or
+      // place and at least one on the name. The cost is the typos used; an exact word costs nothing. As above, a council
+      // or constituency needs only the words that aren't area words ("Hakney council" is Hackney's).
+      var list = tokenList(rows, types ? types.join() : "", pool), near = words.map(function (w, n) { return closeWords(w, list, n === words.length - 1); });
+      var all = words.map(function (w, n) { return n; }), coreAt = areaWords ? all.filter(function (n) { return !AREA_WORDS[words[n]]; }) : all;
+      var cost = function (w, n, toks) {
+        var best = Infinity;
+        for (var j = 0; j < toks.length; j++) {
+          var t = toks[j];
+          if (t.indexOf(w) === 0) return 0;
+          if (near[n] && near[n][t] != null && near[n][t] < best) best = near[n][t];
+        }
+        return best;
+      };
+      if (near.some(Boolean)) {
+        pool.forEach(function (r, k) {
+          var p = prepRow(r), total = 0, inName = false, at = r.t === "council" || r.t === "constituency" ? coreAt : all;
+          for (var x = 0; x < at.length; x++) {
+            var n = at[x], c = cost(words[n], n, p.nt);
+            if (c !== Infinity) inName = true; else c = cost(words[n], n, p.st);
+            if (c === Infinity) return;
+            total += c;
+          }
+          if (inName && total > 0) hits.push({ row: r, score: -total, i: k, len: p.name.length });
+        });
+        out.fuzzy = hits.length > 0;
+      }
+    }
+    hits.sort(function (a, b) { return b.score - a.score || typeRank(a.row) - typeRank(b.row) || a.len - b.len || a.i - b.i; });
+    out.rows = hits.slice(0, limit).map(function (h) { return h.row; });
+    return out;
   }
+  // Every word starts a word of the name or the place, and at least one starts a word of the name.
+  function placed(words, p) {
+    var inName = false;
+    for (var i = 0; i < words.length; i++) {
+      if (starts(words[i], p.nt)) inName = true;
+      else if (!starts(words[i], p.st)) return false;
+    }
+    return inName;
+  }
+  // The best matches as a list (searchMatches without the flags); map.js uses it too.
+  function rankSearch(rows, q, limit, opts) { return searchMatches(rows, q, limit, opts).rows; }
   var pinLimits = { school: 6, area: 4 };
   function samePin(a, b) { return a && b && a.type === b.type && String(a.id) === String(b.id); }
   function cleanPin(item) {
@@ -127,6 +396,40 @@
   }
   function slugify(s) {
     return norm(String(s || "").replace(/&/g, " and ")).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80).replace(/-+$/, "") || "school";
+  }
+  function milesBetween(a, b) {
+    var r = Math.PI / 180, p1 = a.lat * r, p2 = b.lat * r;
+    var h = Math.pow(Math.sin((p2 - p1) / 2), 2) + Math.cos(p1) * Math.cos(p2) * Math.pow(Math.sin((b.lon - a.lon) * r / 2), 2);
+    return 3958.8 * 2 * Math.asin(Math.sqrt(Math.min(1, h)));
+  }
+  // The district file's schools, nearest first from `from` ({lat, lon}; else the district centre), as search rows
+  // whose sub says how far away each one is.
+  function nearestRows(doc, from, limit) {
+    if (!doc || !Array.isArray(doc.schools)) return [];
+    var origin = from && isFinite(from.lat) && isFinite(from.lon) ? from : (isFinite(doc.lat) ? { lat: doc.lat, lon: doc.lon } : null);
+    return doc.schools.map(function (r) {
+      var mi = origin && isFinite(r.lat) && isFinite(r.lon) ? milesBetween(origin, r) : r.mi;
+      var away = isFinite(mi) ? (mi < 0.1 ? "under 0.1 miles" : mi.toFixed(1) + " miles") : "";
+      return { t: "school", id: r.id, name: r.name, status: r.status || null, p: r.p, mi: mi,
+        sub: [away, r.sub].filter(Boolean).join(" · ") };
+    }).sort(function (x, y) { return (isFinite(x.mi) ? x.mi : 1e9) - (isFinite(y.mi) ? y.mi : 1e9); }).slice(0, limit || 10);
+  }
+  // A full postcode's position from postcodes.io (the lookup Schools in Reach already uses); null when it can't say.
+  function postcodePoint(full) {
+    if (!full || typeof fetch !== "function") return Promise.resolve(null);
+    return fetch("https://api.postcodes.io/postcodes/" + encodeURIComponent(full)).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      var x = j && j.result;
+      return x && isFinite(x.latitude) && isFinite(x.longitude) ? { lat: x.latitude, lon: x.longitude } : null;
+    }).catch(function () { return null; });
+  }
+  // Schools near a parsed postcode: {rows, exact} (exact = sorted from the full postcode, not the district centre).
+  // districtOnly (the suggestions while typing) never sends the postcode off the site; pressing Search does.
+  function schoolsNear(pc, limit, districtOnly) {
+    return Promise.all([postcodeLookup(pc.district), districtOnly ? null : postcodePoint(pc.full)]).then(function (r) {
+      return { rows: nearestRows(r[0], r[1], limit), exact: !!r[1] };
+    });
   }
   function postcodeLookup(district) {
     var d = String(district || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -204,11 +507,94 @@
     return top.concat(rest);
   }
 
+  // Readers ("Show me what matters to a ..."): the panel of one-tap links under the header, and the tags on a
+  // school page's sections. A link is [text, target]; a target is a site path, "#id" on this page, "video" or
+  // "video:ptfa" (the school's 30-second videos), "deck:<view>" (the school's presentation), "deck" (the area's)
+  // or "map".
+  var READERS = ["parent", "governor", "ptfa", "leader", "pupil"];
+  var READER_TITLES = { parent: "For parents", governor: "For governors", ptfa: "For PTFA committees",
+                        leader: "For school leaders", pupil: "For pupils" };
+  var SCHOOL_LINKS = {
+    parent: [["What the status means", "#status"], ["Questions to ask the school", "#questions"], ["Share the 30-second video", "video"],
+             ["What the PTFA raises", "#ptfa"], ["How the money is split", "#split"]],
+    governor: [["Governors' presentation", "deck:governors"], ["Spending vs similar schools", "#spending"], ["Nearby schools compared", "#nearby"],
+               ["Questions for the head", "#questions"], ["Budget health check", "/tools/budget-check/"], ["Reserves by year", "#reserve"]],
+    ptfa: [["PTFA presentation", "deck:ptfa"], ["The PTFA's 30-second video", "video:ptfa"], ["How the PTFA compares", "#ptfa"],
+           ["PTA planner", "/tools/pta-planner/"], ["Fundraising guide", "/guides/ptfa/"]],
+    leader: [["School review presentation", "deck:review"], ["Spending vs similar schools", "#spending"], ["Nearby schools compared", "#nearby"],
+             ["Budget and PTA tools", "/tools/"], ["Compare with other schools", "/compare/"], ["Funding vs spending", "#funding"]],
+    pupil: [["Watch the 30-second video", "video"], ["How my school's money is split", "#split"], ["Where school money goes", "/guides/pupils/"],
+            ["Where the money comes from", "#income"]]
+  };
+  var AREA_LINKS = {
+    parent: [["Your school in the table", "#schools"], ["See it on the map", "map"], ["Present this area", "deck"]],
+    governor: [["Present this area", "deck"], ["Every school in the table", "#schools"], ["See it on the map", "map"]],
+    ptfa: [["Every school in the table", "#schools"], ["Present this area", "deck"], ["See it on the map", "map"]],
+    leader: [["Present this area", "deck"], ["Every school in the table", "#schools"], ["See it on the map", "map"]],
+    pupil: [["See it on the map", "map"], ["Your school in the table", "#schools"]]
+  };
+  // Anywhere on the site; they also top up a school's or an area's own links to five. Labels stay short enough for
+  // two lines on a 360px phone.
+  var GENERAL_LINKS = {
+    parent: [["Guide for parents", "/guides/parents/"], ["30-second school videos", "/video/"], ["What PTFAs raise", "/ptfa/"],
+             ["Schools on the map", "/map/"], ["Find a school", "/"]],
+    governor: [["Guide for governors", "/guides/governors/"], ["Budget health check", "/tools/budget-check/"], ["Compare schools", "/compare/"],
+               ["Schools in deficit", "/debts/"], ["Schools on the map", "/map/"]],
+    ptfa: [["Fundraising guide", "/guides/ptfa/"], ["PTA planner", "/tools/pta-planner/"], ["What PTFAs raise", "/ptfa/"],
+           ["30-second PTFA videos", "/video/"], ["Find a school", "/"]],
+    leader: [["Guide for school leaders", "/guides/school-leaders/"], ["Budget and PTA tools", "/tools/"], ["Compare schools", "/compare/"],
+             ["Schools in deficit", "/debts/"], ["Schools on the map", "/map/"]],
+    pupil: [["Where school money goes", "/guides/pupils/"], ["Schools on the map", "/map/"], ["30-second school videos", "/video/"],
+            ["Find a school", "/"]]
+  };
+  var SCHOOL_PATH = /^\/school\/(\d{1,8})-[a-z0-9-]+\/$/;
+  // What a page is from its path: a school's page (with its urn), a council, constituency or trust page (any page of
+  // its table), or "other".
+  function pageOf(pathname) {
+    var p = String(pathname == null ? "/" : pathname), m = SCHOOL_PATH.exec(p);
+    if (m) return { kind: "school", path: p, urn: m[1] };
+    m = /^\/(council|constituency|trust)\/[a-z0-9-]+\/(?:\d+\/)?$/.exec(p);
+    return { kind: m ? m[1] : "other", path: p };
+  }
+  // The panel's links for a reader on a page, best first, at most five ([] for an unknown reader). page is pageOf's
+  // result plus sections (the ids on the page) and, on a council or constituency page, areaId from its pin. An in-page
+  // link needs its id in sections; a school's videos and presentations need its #status (a school without a return has
+  // neither); an area presentation needs the area's id (trusts have none); nothing links to the page itself.
+  function audienceLinks(reader, page) {
+    if (READERS.indexOf(reader) === -1) return [];
+    var p = page || {}, ids = p.sections || [], out = [], seen = {};
+    var school = p.kind === "school" && SCHOOL_PATH.test(String(p.path)) && /^\d{1,8}$/.test(String(p.urn)) && ids.indexOf("status") !== -1;
+    var area = p.kind === "council" || p.kind === "constituency" || p.kind === "trust";
+    function href(target) {
+      if (target.charAt(0) === "/") return target;
+      if (target.charAt(0) === "#") return ids.indexOf(target.slice(1)) !== -1 ? target : null;
+      if (target === "video" || target === "video:ptfa") return school ? p.path + "video/" + (target === "video:ptfa" ? "?mode=ptfa" : "") : null;
+      if (target.indexOf("deck:") === 0) return school ? "/deck/?urn=" + p.urn + "&view=" + target.slice(5) : null;
+      if (target === "deck") return area && p.kind !== "trust" && p.areaId ? "/deck/?area=" + encodeURIComponent(p.areaId) : null;
+      if (target === "map") return p.kind === "constituency" ? "/map/?g=constituency" : "/map/";
+      return null;
+    }
+    var own = school ? SCHOOL_LINKS[reader] : area ? AREA_LINKS[reader] : [];
+    own.concat(GENERAL_LINKS[reader]).forEach(function (l) {
+      var h = out.length < 5 ? href(l[1]) : null;
+      if (!h || seen[h] || h.split(/[?#]/)[0] === p.path) return;
+      seen[h] = true;
+      out.push({ text: l[0], href: h });
+    });
+    return out;
+  }
+
   var API = {
     fmtMoney: fmtMoney, perPupil: perPupil, parsePostcode: parsePostcode, rankSearch: rankSearch,
+    milesBetween: milesBetween, nearestRows: nearestRows, schoolsNear: schoolsNear,
+    searchMatches: searchMatches, fold: fold, editDistance: editDistance,
+    queryIntent: queryIntent, searchNextSteps: searchNextSteps, searchState: searchState, finderState: finderState, stateQuery: stateQuery,
+    incomeChangeText: incomeChangeText,
+    fundraisingRows: fundraisingRows, withFundraising: withFundraising, filterSearch: filterSearch, filterFundraisers: filterFundraisers,
     pinLimits: pinLimits, togglePin: togglePin, importShortlist: importShortlist, postcodeLookup: postcodeLookup,
     slugify: slugify, unitOf: unitOf, fmtUnit: fmtUnit, seriesDrill: seriesDrill, parseTags: parseTags,
-    rowShown: rowShown, pinnedFirst: pinnedFirst, SX_REF: SX_REF
+    rowShown: rowShown, pinnedFirst: pinnedFirst, SX_REF: SX_REF,
+    READERS: READERS, READER_TITLES: READER_TITLES, pageOf: pageOf, audienceLinks: audienceLinks
   };
   root.MoneyApp = API;
   if (typeof document === "undefined") return;
@@ -216,10 +602,10 @@
   // ======================================================================
   // DOM wiring
   // ======================================================================
-  var LABELS = { in_deficit: "In deficit", heading_for_deficit: "Heading for deficit", tight: "Tight", healthy: "Healthy", large_reserves: "Large reserves" };
-  var ICONS = { in_deficit: "▼", heading_for_deficit: "↘", tight: "●", healthy: "✓", large_reserves: "▲" };
+  var LABELS = { in_deficit: "In deficit", heading_for_deficit: "Heading for deficit", tight: "Tight", healthy: "Healthy", large_reserves: "Large reserves",
+                 reserve_held_by_trust: "Reserve held by the trust" };
+  var ICONS = { in_deficit: "▼", heading_for_deficit: "↘", tight: "●", healthy: "✓", large_reserves: "▲", reserve_held_by_trust: "◇" };
   var KEY_AUD = "moneyAudience", KEY_PIN = "moneyPinned";
-  var AUDIENCES = ["parent", "governor", "ptfa", "leader", "pupil"];
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -270,24 +656,101 @@
       .filter(function (e) { return e.offsetParent !== null || e === document.activeElement; });
   }
 
+  // ---------------------------------------------------------------- phone menu (site.MENU_BUTTON)
+  // At 600px and below app.css hides the nav until the Menu button opens it (without JavaScript the button is hidden and
+  // the nav shows). Escape closes it and, when focus was in the menu, puts focus back on the button.
+  (function menu() {
+    var button = $("button.menu-toggle"), nav = button && document.getElementById(button.getAttribute("aria-controls") || "");
+    if (!button || !nav) return;
+    var more = $("details.nav-more", nav);
+    function open() { return button.getAttribute("aria-expanded") === "true"; }
+    button.addEventListener("click", function () { button.setAttribute("aria-expanded", open() ? "false" : "true"); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && more && more.hasAttribute("open")) {
+        more.removeAttribute("open");
+        if (more.contains(document.activeElement)) $("summary", more).focus();
+        return;
+      }
+      if (e.key !== "Escape" || !open()) return;
+      var inside = document.activeElement === button || nav.contains(document.activeElement);
+      button.setAttribute("aria-expanded", "false");
+      if (inside) button.focus();
+    });
+  })();
+
   // ---------------------------------------------------------------- audience
+  // The chosen reader sets html[data-reader] (the strip's space and section tags; the head script restores it
+  // before first paint) and html[data-audience] (which [data-for]
+  // copy shows: the reader, else "parent"). The picker lives on home; other pages show one dismissible strip.
   (function audience() {
-    var current = storeGet(KEY_AUD, null);
-    if (AUDIENCES.indexOf(current) === -1) current = document.documentElement.getAttribute("data-audience") || "parent";
-    function apply(a) {
-      document.documentElement.setAttribute("data-audience", a);
-      $$("[data-audience]").forEach(function (b) {
-        if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", b.getAttribute("data-audience") === a ? "true" : "false");
-      });
+    var html = document.documentElement, slot = document.getElementById("for-you"), picker = $("fieldset.audience"), live = null;
+    var page = pageOf(typeof location !== "undefined" ? location.pathname : "/");
+    var table = page.kind !== "school" && page.kind !== "other" ? $("main table[data-sortable]") : null;
+    if (table && !table.id && !document.getElementById("schools")) table.id = "schools";  // the panel's "in the table" link
+    var pin = $("main button.pin[data-pin]"), d = null;
+    try { d = pin && JSON.parse(pin.getAttribute("data-pin")); } catch (e) { d = null; }
+    if (d && page.kind === "school" && d.type === "school" && String(d.id) === page.urn) page.name = String(d.name || "");
+    if (d && (page.kind === "council" || page.kind === "constituency") && d.type === "area") {
+      page.areaId = String(d.id || "");
+      page.name = String(d.name || "");
     }
-    apply(current);
+    page.sections = $$("main [id]").map(function (n) { return n.id; });
+    if (picker) {
+      live = el("span", "visually-hidden");
+      live.setAttribute("role", "status");
+      picker.appendChild(live);
+    }
+    function render(reader) {
+      if (!slot) return 0;
+      slot.textContent = "";
+      var links = reader ? audienceLinks(reader, page) : [];
+      if (!links.length) return 0;
+      var box = el("nav", "fy"), head = el("p", "fy-head"), title = el("strong", "fy-title", READER_TITLES[reader]), list = el("ul");
+      box.setAttribute("aria-labelledby", "fy-title");
+      title.id = "fy-title";
+      head.appendChild(title);
+      head.appendChild(el("span", "fy-sub", page.name ? "Quick links for " + page.name : "Quick links"));
+      links.forEach(function (l) {
+        var li = el("li"), a = el("a", null, l.text);
+        a.setAttribute("href", l.href);
+        li.appendChild(a);
+        list.appendChild(li);
+      });
+      box.appendChild(head);
+      box.appendChild(list);
+      var close = el("button", "aud-clear fy-close", "Close");
+      close.type = "button";
+      close.setAttribute("aria-label", "Close quick links and clear audience choice");
+      box.appendChild(close);
+      slot.appendChild(box);
+      return links.length;
+    }
+    function apply(reader) {
+      html.setAttribute("data-audience", reader || "parent");
+      if (reader) html.setAttribute("data-reader", reader); else html.removeAttribute("data-reader");
+      $$("button[data-audience]").forEach(function (b) {
+        b.setAttribute("aria-pressed", b.getAttribute("data-audience") === reader ? "true" : "false");
+      });
+      return render(reader);
+    }
+    var saved = storeGet(KEY_AUD, null);
+    apply(READERS.indexOf(saved) === -1 ? null : saved);
     document.addEventListener("click", function (e) {
-      var b = e.target.closest && e.target.closest("button[data-audience]");
+      var b = e.target.closest && e.target.closest("button[data-audience], button.aud-clear");
       if (!b) return;
       var a = b.getAttribute("data-audience");
-      if (AUDIENCES.indexOf(a) === -1) return;
-      storeSet(KEY_AUD, a);
-      apply(a);
+      if (a !== null && READERS.indexOf(a) === -1) return;
+      // A chip chooses its reader; pressing the chosen chip again, or Clear, clears the choice.
+      var next = a !== null && b.getAttribute("aria-pressed") !== "true" ? a : null;
+      storeSet(KEY_AUD, next);
+      var shown = apply(next);
+      if (live) live.textContent = !next ? "Choice cleared"
+        : READER_TITLES[next] + (shown ? ": " + shown + " quick links below" : " chosen");
+      // The close control disappears. Return focus to a useful, visible control on this page.
+      if (!next && b.classList.contains("aud-clear")) {
+        var first = picker ? $("button[data-audience]", picker) : document.getElementById("q");
+        if (first) first.focus();
+      }
     });
   })();
 
@@ -383,6 +846,7 @@
   });
   document.addEventListener("focusout", hideTip);
   document.addEventListener("scroll", hideTip, true);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && tipFor) hideTip(); });
 
   // ---------------------------------------------------------------- money figures: enhance + drill-down
   function enhanceFigures(ctx) {
@@ -623,11 +1087,55 @@
   });
 
   // ---------------------------------------------------------------- search index
+  // Resolves to the index rows, or null when it could not be loaded; a failure is forgotten, so the next search
+  // tries again rather than search staying off for the rest of the visit. fetchJSON keeps any parsed answer, so an
+  // unusable one (an empty list, an error object) is dropped from its cache as well.
   var indexPromise = null;
   function loadIndex() {
-    if (!indexPromise) indexPromise = fetchJSON("/data/search.json").then(function (d) { return Array.isArray(d) ? d : []; });
+    if (!indexPromise) indexPromise = fetchJSON("/data/search.json").then(function (d) {
+      if (Array.isArray(d) && d.length) return d;
+      indexPromise = null;
+      delete jsonCache["/data/search.json"];
+      return null;
+    });
     return indexPromise;
   }
+  var UNAVAILABLE = "Search is unavailable just now. Try again in a moment, or browse:";
+  var fundraisingPromise = null;
+  function loadFundraising() {
+    if (!fundraisingPromise) fundraisingPromise = fetchJSON("/data/fundraising.json").then(function (doc) {
+      var rows = fundraisingRows(doc);
+      if (rows) return { doc: doc, rows: rows };
+      fundraisingPromise = null;
+      delete jsonCache["/data/fundraising.json"];
+      return null;
+    });
+    return fundraisingPromise;
+  }
+  function searchDetail(r) {
+    var bits = [];
+    if (r.t === "school") bits.push(PHASE_NAMES[r.ph] || "Other phase");
+    if (r.sub) bits.push(r.sub);
+    if (r.fund) {
+      var f = r.fund;
+      bits.push("Parents’ association: " + (f.pp != null ? fmtExact(f.pp) + " per pupil" : f.income != null ? fmtExact(f.income) + " total" : "income unavailable")
+        + (f.year ? " (" + f.year + ")" : "") + (f.flags & 1 ? "; lower-confidence match" : "") + (f.flags & 2 ? "; equal share of shared association" : ""));
+    }
+    return bits.join(" · ");
+  }
+  function enrichedNear(pc, phase, limit, districtOnly) {
+    return Promise.all([schoolsNear(pc, 1000, districtOnly), loadIndex(), loadFundraising()]).then(function (values) {
+      var near = values[0], index = Object.create(null);
+      (values[1] || []).forEach(function (r) { if (r.t === "school") index[r.id] = r; });
+      near.rows = withFundraising(near.rows.map(function (r) { return Object.assign({}, index[r.id], r); }), values[2] && values[2].rows, values[2] && values[2].doc.pupils)
+        .filter(function (r) { return !phase || rowPhase(r) === phase; }).slice(0, limit);
+      near.fundraisingAvailable = !!values[2];
+      return near;
+    });
+  }
+  var BROWSE = [{ t: "browse", name: "Councils and regions", p: "/areas/" }, { t: "browse", name: "Schools on the map", p: "/map/" },
+                { t: "browse", name: "Academy trusts", p: "/trust/" }];
+  function didYouMean(row) { return "No exact matches. Did you mean " + row.name + "?"; }
   function schoolLookup(rows) {
     var map = {};
     rows.forEach(function (r) { if (r && r.t === "school") map[String(r.id)] = { name: r.name, p: r.p }; });
@@ -720,6 +1228,8 @@
       btn.type = "button";
       btn.addEventListener("click", function () {
         loadIndex().then(function (rows) {
+          // Without the index there are no names to pin by; say so and leave the offer up to try again.
+          if (!rows) { pinMsg = "The list of schools didn't load, so nothing was added. Try again in a moment."; refreshPins(); return; }
           var r = importShortlist(pins, pair[1], schoolLookup(rows));
           pins = r.list;
           pinMsg = r.added ? "Added " + r.added + " from your " + pair[0] + "." : "Nothing new to add from your " + pair[0] + ".";
@@ -763,8 +1273,15 @@
       input.parentNode.appendChild(list);
     }
     input.setAttribute("aria-controls", list.id);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    if (!input.hasAttribute("aria-expanded")) input.setAttribute("aria-expanded", "false");
+    // The count, a "Did you mean" or the unavailable note, said once by screen readers (the note in the list is visual).
+    var status = el("span", "visually-hidden");
+    status.setAttribute("role", "status");
+    input.parentNode.appendChild(status);
     var go = input.getAttribute("data-go") || "";
-    var options = [], active = -1, timer = null, lastQuery = "";
+    var options = [], active = -1, timer = null, lastQuery = "", urnHit = null;
     function hide() { list.hidden = true; list.textContent = ""; options = []; active = -1; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); }
     function setActive(i) {
       active = i;
@@ -772,21 +1289,19 @@
       if (i >= 0) { input.setAttribute("aria-activedescendant", options[i].id); options[i].scrollIntoView({ block: "nearest" }); }
       else input.removeAttribute("aria-activedescendant");
     }
-    function normalisePostcodeRows(d) {
-      var rows = Array.isArray(d) ? d : (d && (d.schools || d.results || d.rows)) || [];
-      return rows.map(function (r) {
-        if (!r) return null;
-        var id = r.id != null ? r.id : r.urn;
-        return { t: r.t || "school", id: id, name: r.name || ("School " + id), sub: r.sub || [r.town, r.postcode].filter(Boolean).join(" "),
-          status: r.status || null, p: r.p || ("/school/" + id + "-" + slugify(r.name || "") + "/") };
-      }).filter(Boolean).slice(0, 10);
-    }
-    function render(rows, note) {
+    // rows as options; note shows when there are none; lead goes above them (a "Did you mean" or the unavailable note).
+    function render(rows, note, lead) {
       list.textContent = "";
       options = [];
+      status.textContent = lead || (rows.length ? rows.length + (rows.length === 1 ? " suggestion" : " suggestions") : note || "");
       if (!rows.length) {
         if (note) list.appendChild(el("li", "empty", note));
         else { hide(); return; }
+      }
+      if (lead && rows.length) {
+        var head = el("li", "note", lead);
+        head.setAttribute("aria-hidden", "true");
+        list.appendChild(head);
       }
       rows.forEach(function (r, i) {
         var li = el("li");
@@ -796,7 +1311,7 @@
         li.appendChild(el("span", "kind", r.t || ""));
         li.appendChild(el("span", "name", r.name || ""));
         if (r.status && LABELS[r.status]) li.appendChild(badge(r.status));
-        if (r.sub) li.appendChild(el("span", "sub", r.sub));
+        if (searchDetail(r)) li.appendChild(el("span", "sub", searchDetail(r)));
         li.addEventListener("mousedown", function (e) { e.preventDefault(); });
         // data-go="video/" (the Videos page) sends a school pick to that page under the school's path.
         li.addEventListener("click", function () { if (r.p) location.href = r.p + (go && (r.t || "school") === "school" ? go : ""); });
@@ -810,19 +1325,25 @@
     function run() {
       var q = input.value.trim();
       lastQuery = q;
+      urnHit = null;
       if (q.length < 2) { hide(); return; }
-      var pc = parsePostcode(q);
+      var intent = queryIntent(q), pc = intent.postcode;
       if (pc && /\d/.test(q)) {
-        Promise.resolve(API.postcodeLookup(pc.district)).then(function (d) {
+        enrichedNear(pc, intent.phase, 8, true).then(function (near) {
           if (lastQuery !== q) return;
-          if (!d) { hide(); return; }
-          render(normalisePostcodeRows(d), "No schools near " + pc.district);
+          render(near.rows.length ? near.rows : BROWSE, null, near.rows.length ? null : "No schools found near " + (pc.full || pc.district) + ". Check the postcode or browse by council.");
         });
         return;
       }
-      loadIndex().then(function (rows) {
+      Promise.all([loadIndex(), loadFundraising()]).then(function (data) {
         if (lastQuery !== q) return;
-        render(rankSearch(rows, q, 8), "No matches");
+        var rows = data[0];
+        if (!rows) { render(BROWSE, null, UNAVAILABLE); return; }
+        var m = searchMatches(rows, q, 8);
+        urnHit = m.urn ? m.rows[0] : null;
+        var next = !m.rows.length ? searchNextSteps(rows, q) : null;
+        render(withFundraising(next ? next.rows : m.rows, data[1] && data[1].rows), null,
+          next ? next.message : m.fuzzy ? didYouMean(m.rows[0]) : null);
       });
     }
     input.addEventListener("focus", function () { loadIndex(); });
@@ -833,6 +1354,8 @@
       if (e.key === "ArrowDown") { e.preventDefault(); setActive(options.length ? (active + 1) % options.length : -1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); setActive(!options.length ? -1 : active <= 0 ? options.length - 1 : active - 1); }
       else if (e.key === "Enter" && active >= 0) { e.preventDefault(); options[active].click(); }
+      // A URN typed in full goes straight to its school.
+      else if (e.key === "Enter" && urnHit && urnHit.p && lastQuery === input.value.trim()) { e.preventDefault(); location.href = urnHit.p + (go && urnHit.t === "school" ? go : ""); }
       else if (e.key === "Escape") { hide(); }
     });
     input.addEventListener("blur", function () { setTimeout(hide, 120); });
@@ -840,50 +1363,244 @@
   attachSearch(document.getElementById("q"));
   attachSearch(document.getElementById("find"));
 
-  // ---------------------------------------------------------------- /search/?q=: results in the page
+  // ---------------------------------------------------------------- fundraising finder and search
+  function field(form, id, label, choices, value) {
+    var wrap = el("div", "find-field"), text = el("label", null, label), input;
+    text.setAttribute("for", id);
+    wrap.appendChild(text);
+    if (choices) {
+      input = el("select");
+      choices.forEach(function (pair) { var o = el("option", null, pair[1]); o.value = pair[0]; input.appendChild(o); });
+    } else { input = el("input"); input.type = "search"; }
+    input.id = id; input.name = id.replace(/^(search|fund)-/, ""); input.value = value || "";
+    wrap.appendChild(input); form.appendChild(wrap);
+    return input;
+  }
+  function phaseChoices() { return [["", "All phases"]].concat(PHASES.map(function (p, i) { return [p, PHASE_NAMES[i]]; })); }
+  function sortChoices(search) {
+    return (search ? [["relevance", "Relevance"]] : []).concat([
+      ["name", "School name"], ["total", "Parents’ association total income"], ["pp", "Income per pupil"],
+      ["change", "Change in income (£)"], ["change_pct", "Change in income (%)"], ["pupils", "Pupils (school size)"]
+    ], search ? [] : [["distance", "Distance from postcode district centre"]]);
+  }
+  function sortDirection(form, prefix, controls, state) {
+    controls.dir = field(form, prefix + "-dir", "Direction", [["desc", "Descending"], ["asc", "Ascending"]], direction(state));
+    controls.sort.addEventListener("change", function () { controls.dir.value = defaultDirection(controls.sort.value); });
+  }
+  function resultList(box, rows) {
+    var ul = el("ul", "results");
+    rows.forEach(function (r) {
+      var li = el("li"), a = el("a", null, r.name || "");
+      a.href = r.p || "#";
+      li.appendChild(el("span", "kind", r.t || "")); li.appendChild(a);
+      if (r.status && LABELS[r.status]) li.appendChild(badge(r.status));
+      if (searchDetail(r)) li.appendChild(el("span", "sub", searchDetail(r)));
+      if (r.fund) li.appendChild(el("span", "sub income-change", incomeChangeText(r.fund)));
+      if (isNum(r.pupils)) li.appendChild(el("span", "sub", r.pupils.toLocaleString("en-GB") + " pupils (latest full school return)"));
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    return ul;
+  }
+  function retryButton(box, text, run) {
+    var button = el("button", "button", text); button.type = "button";
+    button.addEventListener("click", run); box.appendChild(button);
+  }
   (function searchPage() {
     if (!/^\/search\/?$/.test(location.pathname)) return;
-    var q = (new URLSearchParams(location.search).get("q") || "").trim();
+    var state = searchState(location.search), sequence = 0;
     var header = document.getElementById("q");
-    if (header && q) header.value = q;
-    if (q.length < 2) return;
-    var main = document.querySelector("main") || document.body;
-    var h1 = main.querySelector("h1");
-    var box = el("section", "search-results");
-    box.setAttribute("aria-live", "polite");
-    box.appendChild(el("p", "muted", "Searching…"));
-    if (h1 && h1.nextSibling) h1.parentNode.insertBefore(box, h1.nextSibling); else main.insertBefore(box, main.firstChild);
-    function show(rows, emptyNote) {
-      box.textContent = "";
-      box.appendChild(el("h2", null, rows.length ? "Results for “" + q + "”" : emptyNote));
-      if (!rows.length) return;
-      var ul = el("ul", "results");
-      rows.forEach(function (r) {
-        var li = el("li"), a = el("a", null, r.name || "");
-        a.href = r.p || "#";
-        li.appendChild(el("span", "kind", r.t || ""));
-        li.appendChild(a);
-        if (r.status && LABELS[r.status]) li.appendChild(badge(r.status));
-        if (r.sub) li.appendChild(el("span", "sub", r.sub));
-        ul.appendChild(li);
-      });
-      box.appendChild(ul);
-      if (rows.length === 1 && rows[0].p) location.replace(rows[0].p);
+    if (header && state.q) header.value = state.q;
+    var main = document.querySelector("main") || document.body, h1 = main.querySelector("h1");
+    var panel = el("div", "search-panel"), form = el("form", "find-filters"), controls = {};
+    form.action = "/search/"; form.method = "get";
+    controls.q = field(form, "search-q", "School, place or postcode", null, state.q);
+    controls.phase = field(form, "search-phase", "Phase", phaseChoices(), state.phase);
+    controls.status = field(form, "search-status", "Money status", [["", "All money statuses"]].concat(Object.keys(LABELS).map(function (k) { return [k, LABELS[k]]; }), [["unknown", "No money status available"]]), state.status);
+    controls.pta = field(form, "search-pta", "Parents’ association", [["", "All schools"], ["1", "Has a registered parents’ association"]], state.pta);
+    controls.sort = field(form, "search-sort", "Sort by", sortChoices(true), state.sort || "relevance");
+    sortDirection(form, "search", controls, state);
+    var submit = el("button", "button", "Search"); submit.type = "submit"; form.appendChild(submit);
+    panel.appendChild(form);
+    var box = el("section", "search-results"); box.setAttribute("aria-live", "polite"); panel.appendChild(box);
+    if (h1) h1.parentNode.insertBefore(panel, h1.nextSibling); else main.appendChild(panel);
+    function update() {
+      Object.keys(controls).forEach(function (k) { state[k] = controls[k].value.trim(); });
+      history.replaceState(null, "", "/search/?" + stateQuery(state));
+      find();
     }
-    var pc = parsePostcode(q);
-    if (pc && /\d/.test(q)) {
-      Promise.resolve(API.postcodeLookup(pc.district)).then(function (d) {
-        var rows = (Array.isArray(d) ? d : (d && (d.schools || d.results || d.rows)) || []).map(function (r) {
-          var id = r.id != null ? r.id : r.urn;
-          return { t: r.t || "school", id: id, name: r.name || ("School " + id), sub: r.sub || [r.town, r.postcode].filter(Boolean).join(" "),
-            status: r.status || null, p: r.p || ("/school/" + id + "-" + slugify(r.name || "") + "/") };
+    form.addEventListener("submit", function (e) { e.preventDefault(); update(); });
+    Object.keys(controls).filter(function (k) { return k !== "q"; }).forEach(function (k) { controls[k].addEventListener("change", update); });
+    if (root.addEventListener) root.addEventListener("popstate", function () {
+      state = searchState(location.search);
+      Object.keys(controls).forEach(function (k) { controls[k].value = state[k] || (k === "sort" ? "relevance" : ""); });
+      find();
+    });
+    function unavailable() {
+      box.textContent = ""; box.appendChild(el("h2", null, "Search is unavailable just now"));
+      var ul = el("ul", "browse");
+      BROWSE.forEach(function (r) { var li = el("li"), a = el("a", null, r.name); a.href = r.p; li.appendChild(a); ul.appendChild(li); });
+      box.appendChild(ul); retryButton(box, "Try again", find);
+    }
+    function show(rows, heading) {
+      box.textContent = ""; box.appendChild(el("h2", null, heading));
+      var count = el("p", "muted small"), shown = 50;
+      box.appendChild(count);
+      function paint() {
+        var old = box.querySelector("ul.results"); if (old) old.parentNode.removeChild(old);
+        var button = box.querySelector("button.more-results"); if (button) button.parentNode.removeChild(button);
+        count.textContent = "Showing " + Math.min(shown, rows.length) + " of " + rows.length + " results";
+        resultList(box, rows.slice(0, shown));
+        if (shown < rows.length) {
+          var more = el("button", "button more-results", "Show more results"); more.type = "button";
+          more.addEventListener("click", function () { shown += 50; paint(); }); box.appendChild(more);
+        }
+      }
+      paint();
+    }
+    function find() {
+      var turn = ++sequence, q = state.q, filters = state.phase || state.status || state.pta || SCHOOL_SORTS.indexOf(state.sort) !== -1;
+      if (!q && !filters) { box.textContent = "Enter a school, place or postcode, or choose a filter."; return; }
+      box.textContent = "Searching…";
+      var intent = queryIntent(q), pc = intent.postcode;
+      if (pc) {
+        enrichedNear(pc, intent.phase, 1000, false).then(function (near) {
+          if (turn !== sequence) return;
+          var rows = filterSearch(near.rows, state);
+          show(rows, "Schools nearest " + (pc.full || pc.district));
+          if (!near.exact) box.appendChild(el("p", "muted small", "Distances are from the middle of " + pc.district + (pc.full ? "; the exact postcode couldn't be looked up." : ".")));
+          if (!rows.length) { box.appendChild(el("p", null, "Check the postcode or clear the filters and try again.")); resultList(box, BROWSE); }
+          fundWarning(near.fundraisingAvailable);
         });
-        show(rows.slice(0, 50), "No schools found near " + pc.district);
+        return;
+      }
+      Promise.all([loadIndex(), loadFundraising()]).then(function (values) {
+        if (turn !== sequence) return;
+        var index = values[0], fund = values[1];
+        if (!index) { unavailable(); return; }
+        var m = q ? searchMatches(index, q, index.length) : { rows: index.filter(function (r) { return r.t === "school"; }) };
+        if (m.urn && !filters) { location.replace(m.rows[0].p); return; }
+        var rows = filterSearch(withFundraising(m.rows, fund && fund.rows, fund && fund.doc.pupils), state);
+        show(rows, m.fuzzy ? "Close matches for “" + q + "”" : q ? "Results for “" + q + "”" : "Schools");
+        if (!m.rows.length) {
+          var next = searchNextSteps(index, q); box.appendChild(el("p", null, next.message));
+          resultList(box, withFundraising(next.rows, fund && fund.rows, fund && fund.doc.pupils));
+        } else if (!rows.length) {
+          box.appendChild(el("p", null, "No schools match these filters. Clear the filters to see the name or place matches."));
+          retryButton(box, "Clear filters", function () {
+            ["phase", "status", "pta"].forEach(function (k) { controls[k].value = ""; }); controls.sort.value = "relevance"; controls.dir.value = "desc"; update();
+          });
+          resultList(box, BROWSE);
+        } else if (m.fuzzy) {
+          var dym = el("p", "dym", "No exact matches. Did you mean "), a = el("a", null, rows[0].name);
+          a.href = rows[0].p; dym.appendChild(a); dym.appendChild(document.createTextNode("?")); box.appendChild(dym);
+        }
+        fundWarning(!!fund);
       });
-      return;
     }
-    loadIndex().then(function (rows) { show(rankSearch(rows, q, 50), "No matches for “" + q + "”"); });
+    function fundWarning(available) {
+      if (available) return;
+      box.appendChild(el("p", "muted", "Fundraising figures and pupil counts could not be loaded. Association filters and sorting by income, change or pupils may be incomplete."));
+      retryButton(box, "Retry fundraising figures", find);
+    }
+    find();
   })();
+
+  (function fundraisingFinder() {
+    var host = document.getElementById("fundraising-controls");
+    if (!host) return;
+    var state = finderState(location.search), controls = {}, sequence = 0;
+    function initialise() {
+      host.textContent = "Loading fundraising filters…";
+      Promise.all([loadIndex(), loadFundraising()]).then(function (values) {
+        var index = values[0], fund = values[1];
+        host.textContent = "";
+        if (!index || !fund) {
+          host.appendChild(el("p", null, "The finder could not load. You can still browse the top lists below."));
+          retryButton(host, "Try again", initialise); return;
+        }
+        var rows = withFundraising(index.filter(function (r) { return r.t === "school"; }), fund.rows, fund.doc.pupils), councils = fund.doc.councils;
+        var form = el("form", "find-filters"); form.action = "/ptfa/"; form.method = "get";
+        var regions = Array.from(new Set(Object.keys(councils).map(function (c) { return councils[c][1]; }).filter(Boolean))).sort();
+        controls.region = field(form, "fund-region", "Region", [["", "All regions"]].concat(regions.map(function (r) { return [r, r]; })), state.region);
+        controls.council = field(form, "fund-council", "Council", [["", "All councils"]], state.council);
+        function councilOptions(selected) {
+          if (typeof selected !== "string") selected = controls.council.value;
+          controls.council.textContent = "";
+          var choices = [["", "All councils"]].concat(Object.keys(councils).filter(function (c) { return !controls.region.value || councils[c][1] === controls.region.value; })
+            .sort(function (a, b) { return councils[a][0].localeCompare(councils[b][0]); }).map(function (c) { return [c, councils[c][0]]; }));
+          choices.forEach(function (pair) { var option = el("option", null, pair[1]); option.value = pair[0]; controls.council.appendChild(option); });
+          controls.council.value = choices.some(function (c) { return c[0] === selected; }) ? selected : "";
+        }
+        councilOptions(state.council);
+        controls.region.addEventListener("change", councilOptions);
+        controls.phase = field(form, "fund-phase", "Phase", phaseChoices(), state.phase);
+        controls.band = field(form, "fund-band", "Intake band", [["", "All intakes"], ["1", "1 – more affluent"], ["2", "2"], ["3", "3"], ["4", "4"], ["5", "5 – less affluent"]], state.band);
+        controls.postcode = field(form, "fund-postcode", "Near a postcode", null, state.postcode);
+        controls.postcode.setAttribute("aria-describedby", "fund-distance-note");
+        controls.sort = field(form, "fund-sort", "Sort by", sortChoices(false), state.sort);
+        sortDirection(form, "fund", controls, state);
+        function distanceOption() {
+          var available = !!parsePostcode(controls.postcode.value);
+          controls.sort.querySelectorAll("option").forEach(function (o) { if (o.value === "distance") o.disabled = !available; });
+          if (!available && controls.sort.value === "distance") { controls.sort.value = "total"; controls.dir.value = "desc"; }
+        }
+        controls.postcode.addEventListener("input", distanceOption);
+        distanceOption();
+        var submit = el("button", "button", "Find fundraisers"); submit.type = "submit"; form.appendChild(submit); host.appendChild(form);
+        var note = el("p", "small muted", "Near a postcode means within 10 miles of its district centre. Intake bands use free school meals and neighbourhood deprivation: 1 is more affluent, 5 less affluent.");
+        note.id = "fund-distance-note"; host.appendChild(note);
+        var box = el("div", "fund-results"); box.setAttribute("aria-live", "polite"); host.appendChild(box);
+        form.addEventListener("submit", function (e) {
+          e.preventDefault(); distanceOption(); Object.keys(controls).forEach(function (k) { state[k] = controls[k].value.trim(); });
+          history.replaceState(null, "", "/ptfa/?" + stateQuery(state) + "#fundraising-finder"); run();
+        });
+        function run() {
+          var turn = ++sequence, pc = state.postcode ? parsePostcode(state.postcode) : null;
+          box.textContent = "Finding fundraisers…";
+          if (state.postcode && !pc) { box.textContent = "Enter a postcode or district, for example E8 1AA or E8."; return; }
+          (pc ? postcodeLookup(pc.district) : Promise.resolve(null)).then(function (district) {
+            if (turn !== sequence) return;
+            if (pc && (!district || !isNum(district.lat) || !isNum(district.lon))) {
+              box.textContent = "That postcode district could not be loaded. Check it, try again, or leave the postcode blank."; return;
+            }
+            var matches = filterFundraisers(rows, state, district, councils), shown = matches.slice(0, 25);
+            box.textContent = "";
+            box.appendChild(el("p", null, "Showing " + shown.length + " of " + matches.length + " schools with a registered parents’ association."));
+            var local = councils[state.council], year = fund.doc.year || "year unavailable";
+            box.appendChild(el("p", "fund-medians", "England median: " + (fund.doc.england != null ? fmtExact(fund.doc.england) + " per pupil" : "unavailable")
+              + (local ? ". " + local[0] + " median: " + (local[2] != null ? fmtExact(local[2]) + " per pupil" : "unavailable (too few comparable returns)") : "") + " (" + year + ")."));
+            box.appendChild(el("p", "small muted", "Medians use the published, well-covered year and do not change with these filters. Results use each association’s latest school year; years may differ. Change compares income with the previous school year, for the same charities. Per-pupil changes need reliable pupil counts in both years. Figures start a conversation, not a verdict."));
+            if (!shown.length) { box.appendChild(el("p", null, "Try a wider area, a different phase, or clear the intake or postcode filter. The top lists below are still available.")); return; }
+            var list = resultList(box, shown);
+            list.querySelectorAll("li").forEach(function (li, i) {
+              var r = shown[i], f = r.fund, details = el("span", "sub", "Latest income: " + fmtExact(f.income) + " total · " + (f.pp == null ? "per pupil unavailable" : fmtExact(f.pp) + " per pupil") + (f.year ? " · " + f.year : ""));
+              if (district) details.appendChild(document.createTextNode(" · " + milesBetween(district, f).toFixed(1) + " miles from " + pc.district + " centre"));
+              li.appendChild(details);
+              f.charities.forEach(function (number) {
+                var a = el("a", "charity-link", "Charity " + number);
+                a.href = charityLink(number); li.appendChild(a);
+              });
+              var compare = el("a", "charity-link", "Compare school"); compare.href = "/compare/?urns=" + encodeURIComponent(r.id); li.appendChild(compare);
+            });
+          });
+        }
+        if (root.addEventListener) root.addEventListener("popstate", function () {
+          state = finderState(location.search);
+          controls.region.value = state.region;
+          councilOptions(state.council);
+          Object.keys(controls).forEach(function (k) { if (k !== "council") controls[k].value = state[k]; });
+          distanceOption(); run();
+        });
+        if (location.search) run();
+      });
+    }
+    initialise();
+  })();
+
+  function charityLink(number) {
+    return "https://register-of-charities.charitycommission.gov.uk/charity-search?p_p_id=uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_regId=" + encodeURIComponent(number) + "&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_subId=0";
+  }
 
   // ---------------------------------------------------------------- preview cards ([data-preview])
   (function previews() {
@@ -1001,21 +1718,79 @@
     var c = String(x).localeCompare(String(y));
     return asc ? c : -c;
   }
+  // Each header's text goes into a native button (sorting toggles ascending / descending; aria-sort stays on the th),
+  // with a plain .th-label copy beside it. Above the table, .sort-controls offers the same as a labelled "Sort by"
+  // select and a direction button: app.css shows them, and swaps the header buttons for the plain labels, where a
+  // responsive table's header row is clipped on a phone, so no invisible control is left in the tab order. A page
+  // script that rewrites a header (the map's measure column) gets its button back from the observer.
+  var sortSeq = 0;
   $$("table[data-sortable]").forEach(function (t) {
-    $$("thead th", t).forEach(function (th, col) {
-      th.tabIndex = 0;
-      function sort() {
-        var asc = th.getAttribute("aria-sort") !== "ascending";
-        $$("thead th", t).forEach(function (o) { o.removeAttribute("aria-sort"); });
-        th.setAttribute("aria-sort", asc ? "ascending" : "descending");
-        var body = t.tBodies[0];
-        var rows = Array.prototype.slice.call(body.rows);
-        rows.sort(function (a, b) { return compareCells(cellValue(a.cells[col]), cellValue(b.cells[col]), asc); });
-        rows.forEach(function (r) { body.appendChild(r); });
+    var head = t.tHead || $("thead", t), heads = $$("thead th", t), body = t.tBodies && t.tBodies[0];
+    if (!heads.length || !body || !t.parentNode) return;
+    var original = null, state = { col: -1, asc: true }, n = ++sortSeq, names = [], opts = [];
+    var controls = el("div", "sort-controls" + (t.classList.contains("responsive") ? " for-responsive" : ""));
+    var label = el("label", null, "Sort by"), select = el("select"), dir = el("button", "sort-dir", "Ascending"), said = el("span", "visually-hidden");
+    select.id = "sort-" + n;
+    label.setAttribute("for", select.id);
+    dir.type = "button";
+    dir.setAttribute("aria-label", "Direction: Ascending. Change to descending");
+    said.setAttribute("role", "status");
+    var none = el("option", null, "Table order");
+    none.value = "";
+    select.appendChild(none);
+    function sortTo(col, asc) {
+      if (!original) original = Array.prototype.slice.call(body.rows);
+      state = { col: col, asc: asc };
+      heads.forEach(function (o, k) { if (k === col) o.setAttribute("aria-sort", asc ? "ascending" : "descending"); else o.removeAttribute("aria-sort"); });
+      var rows = col < 0 ? original.filter(function (r) { return r.parentNode === body; }) : Array.prototype.slice.call(body.rows).sort(function (a, b) {
+        return compareCells(cellValue(a.cells[col]), cellValue(b.cells[col]), asc);
+      });
+      rows.forEach(function (r) { body.appendChild(r); });
+      select.value = col < 0 ? "" : String(col);
+      dir.textContent = asc ? "Ascending" : "Descending";
+      dir.setAttribute("aria-label", "Direction: " + dir.textContent + ". Change to " + (asc ? "descending" : "ascending"));
+      said.textContent = col < 0 ? "In table order" : "Sorted by " + names[col] + ", " + (asc ? "ascending" : "descending");
+    }
+    // Puts th's own content in a button (once); returns false for an empty header.
+    function wrap(th, col) {
+      if ($("button.sort", th)) return true;
+      var text = th.textContent.trim().replace(/\s+/g, " ");
+      if (!text) return false;
+      names[col] = text;
+      var button = el("button", "sort");
+      button.type = "button";
+      while (th.childNodes.length) button.appendChild(th.childNodes[0]);
+      th.appendChild(button);
+      th.appendChild(el("span", "th-label", text));
+      if (!opts[col]) {
+        opts[col] = el("option");
+        opts[col].value = String(col);
+        select.appendChild(opts[col]);
       }
-      th.addEventListener("click", sort);
-      th.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sort(); } });
+      opts[col].textContent = text;
+      return true;
+    }
+    heads.forEach(function (th, col) {
+      wrap(th, col);
+      // On the th (the button's click bubbles here), so the whole cell sorts and a header a page script has rewritten
+      // still sorts before the observer gives it its button back.
+      th.addEventListener("click", function () { if (names[col]) sortTo(col, !(state.col === col && state.asc)); });
     });
+    if (head && typeof MutationObserver === "function") {
+      new MutationObserver(function () { heads.forEach(wrap); }).observe(head, { childList: true, subtree: true, characterData: true });
+    }
+    select.addEventListener("change", function () { sortTo(select.value === "" ? -1 : +select.value, state.asc); });
+    dir.addEventListener("click", function () {
+      if (state.col >= 0) { sortTo(state.col, !state.asc); return; }
+      state.asc = !state.asc;
+      dir.textContent = state.asc ? "Ascending" : "Descending";
+      dir.setAttribute("aria-label", "Direction: " + dir.textContent + ". Change to " + (state.asc ? "descending" : "ascending"));
+    });
+    controls.appendChild(label);
+    controls.appendChild(select);
+    controls.appendChild(dir);
+    controls.appendChild(said);
+    t.parentNode.insertBefore(controls, t);
   });
 
   // ---------------------------------------------------------------- table filters and pinned rows
@@ -1093,7 +1868,24 @@
     var SERIES = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--serious)", "var(--good)"];
     var input = document.getElementById("cmp-find"), results = document.getElementById("cmp-results");
     var chosenList = document.getElementById("cmp-chosen"), out = document.getElementById("cmp-out") || app;
-    var chosen = [], areas = [];
+    var chosen = [], areas = [], searchSeq = 0;
+    // Results are a plain list of "Compare <school>" buttons with the count in a polite status region (older markup
+    // gave the list role="listbox", which buttons can't sit in; build_money now leaves it off and adds #cmp-status).
+    var cmpStatus = document.getElementById("cmp-status");
+    if (results) {
+      if (results.getAttribute("role") === "listbox") results.removeAttribute("role");
+      if (!results.hasAttribute("aria-label")) results.setAttribute("aria-label", "Matching schools");
+      if (!cmpStatus) {
+        cmpStatus = el("p", "visually-hidden");
+        cmpStatus.id = "cmp-status";
+        cmpStatus.setAttribute("role", "status");
+        cmpStatus.setAttribute("aria-live", "polite");
+        results.parentNode.insertBefore(cmpStatus, results.nextSibling);
+      }
+    }
+    // Enter in the finder searches (it never submits the page away from the chosen schools).
+    var form = input && input.closest ? input.closest("form") : null;
+    if (form) form.addEventListener("submit", function (e) { e.preventDefault(); search(input.value); });
 
     function loadSchool(urn) {
       return fetchJSON("/data/s/" + encodeURIComponent(urn) + ".json").then(function (d) {
@@ -1115,14 +1907,20 @@
       url.searchParams.delete("q");
       history.replaceState(null, "", url);
     }
+    function say(text) { if (cmpStatus) cmpStatus.textContent = text; }
     function search(q) {
       if (!results) return;
+      var seq = ++searchSeq;
       results.textContent = "";
-      if (!q.trim()) return;
+      if (!q.trim()) { say(""); return; }
       loadIndex().then(function (rows) {
-        var hits = rankSearch(rows.filter(function (r) { return r.t === "school"; }), q, 12);
+        if (seq !== searchSeq) return;
         results.textContent = "";
-        if (!hits.length) { results.appendChild(el("li", "muted", "No schools match.")); return; }
+        if (!rows) { results.appendChild(el("li", "muted", "Search is unavailable just now. Try again in a moment.")); say("Search is unavailable just now."); return; }
+        var m = searchMatches(rows, q, 12, { types: ["school"] }), hits = m.rows;
+        if (!hits.length) { results.appendChild(el("li", "muted", "No schools match.")); say("No schools match."); return; }
+        say((m.fuzzy ? "No exact matches. " + hits.length + " close " : hits.length + " ") + (hits.length === 1 ? "school matches" : "schools match")
+          + (chosen.length >= MAX ? ". Up to " + MAX + " schools can be compared: remove one to add another." : "."));
         hits.forEach(function (h) {
           var li = el("li");
           var left = el("div");
@@ -1130,9 +1928,11 @@
           left.appendChild(el("div", "where", h.sub || ""));
           var right = el("div");
           if (h.status && LABELS[h.status]) right.appendChild(badge(h.status));
-          var add = el("button", null, chosen.indexOf(String(h.id)) === -1 ? "Compare" : "Added");
+          // The button's name is "Compare <school>" (the school's name is visually hidden: it is already beside it).
+          var added = chosen.indexOf(String(h.id)) !== -1, add = el("button", null, added ? "Added" : "Compare");
+          add.appendChild(el("span", "visually-hidden", " " + h.name));
           add.type = "button";
-          add.disabled = chosen.indexOf(String(h.id)) !== -1 || chosen.length >= MAX;
+          add.disabled = added || chosen.length >= MAX;
           add.addEventListener("click", function () { addSchool(String(h.id)); });
           right.appendChild(document.createTextNode(" "));
           right.appendChild(add);
@@ -1194,6 +1994,10 @@
         if (schools.length) {
           out.appendChild(el("h2", null, "Schools side by side"));
           out.appendChild(schoolTable(schools));
+          // Whose similar schools these are, and how they are chosen (each method once).
+          var methods = [];
+          schools.forEach(function (s) { var m = s.similar_meta && s.similar_meta.method; if (m && methods.indexOf(String(m)) === -1) methods.push(String(m)); });
+          if (methods.length) out.appendChild(el("p", "muted small", "Similar schools are School Money's own comparison groups, not the DfE's. " + methods.join(" ")));
           if (schools.some(function (s) { return s.years.length > 1; })) {
             out.appendChild(el("h2", null, "Reserve as a share of income, by year"));
             out.appendChild(chart(schools));
@@ -1235,7 +2039,18 @@
       t.row("Council", function (i) { var c = at(i).council; return c ? (typeof c === "string" ? c : c.name || "—") : "—"; });
       t.row("Latest year", function (i) { var s = at(i); return (s.year || "—") + (s.academy ? " (academy)" : ""); });
       t.row("Pupils", function (i) { var p = at(i).pupils; return p == null ? "—" : Math.round(p).toLocaleString("en-GB"); });
-      t.row("Reserve", function (i) { var s = at(i); return figureSpan("revenue_reserve", s.reserve, s.reserve_pp, s.year, null, s.check); });
+      // The reserve on the basis the school's status uses: for an academy in a trust that pools reserves, its share of
+      // the trust's reserve is included and the row says so (reserve_basis; without it, today's wording).
+      t.row("Reserve", function (i) {
+        var s = at(i), trust = s.reserve_basis === "incl_trust_share";
+        var span = figureSpan(trust ? "revenue_reserve_incl_trust_share" : "revenue_reserve", s.reserve, s.reserve_pp, s.year,
+          trust ? "Reserve, including its share of the trust's reserve" : null, s.check);
+        if (!trust) return span;
+        var box = el("span");
+        box.appendChild(span);
+        box.appendChild(el("small", "basis", " including its share of the trust's reserve"));
+        return box;
+      });
       t.row("Reserve as % of income", function (i) { var s = at(i); return s.share == null ? "—" : (s.share * 100).toFixed(1) + "%"; });
       t.row("Last year's balance", function (i) { var s = at(i); return figureSpan("in_year_balance", s.balance, s.balance_pp, s.year, null, s.check, { signed: true }); });
       t.row("Years spending more than income", function (i) { var s = at(i); return s.streak ? String(s.streak) : "—"; });
@@ -1243,18 +2058,30 @@
       // Per-pupil categories are money figures too (tooltip, drill-down). The shared school JSON carries
       // totals only for income and spending; other categories keep data-v empty rather than guess.
       var TOTALS = { total_income: "income", total_expenditure: "spend" };
+      // School Money's own similar schools (similar_meta: the year and how many schools had a return that year); the
+      // medians below are for that year, which is each school's own latest year.
+      if (schools.some(function (s) { return s.similar_meta; })) {
+        t.row("Compared with", function (i) { return similarWords(at(i)); });
+      }
       CATS.forEach(function (c) {
         t.row(c[1], function (i) {
           var s = at(i), pp = s.pp[c[0]];
           if (typeof pp !== "number") return "—";
           var total = TOTALS[c[0]] ? s[TOTALS[c[0]]] : null, m = s.similar[c[0]];
           var span = figureSpan(c[0], total, pp, s.year, null, s.check, { ppFirst: true, similar: typeof m === "number" ? m : null });
-          if (typeof m === "number") { span.appendChild(document.createTextNode(" ")); span.appendChild(el("small", null, "similar schools " + fmtExact(m))); }
+          if (typeof m === "number") { span.appendChild(document.createTextNode(" ")); span.appendChild(el("small", null, similarWords(s) + " " + fmtExact(m))); }
           return span;
         });
       });
       t.row("Check at source", function (i) { var s = at(i); if (!s.check) return "—"; var a = el("a", null, "DfE benchmarking"); a.href = s.check; a.rel = "noopener"; return a; });
       return t.wrap;
+    }
+    // "similar schools (17 schools, 2025-26)" from similar_meta, else "similar schools".
+    function similarWords(s) {
+      var meta = s && s.similar_meta;
+      if (!meta || typeof meta !== "object" || !meta.year) return "similar schools";
+      var n = typeof meta.peers === "number" && isFinite(meta.peers) ? Math.round(meta.peers) : null;
+      return "similar schools (" + (n == null ? "" : n.toLocaleString("en-GB") + (n === 1 ? " school, " : " schools, ")) + meta.year + ")";
     }
     function areaTable(list) {
       var years = {};
@@ -1272,9 +2099,16 @@
           return Math.round(v).toLocaleString("en-GB");
         });
       });
-      t.row("Council schools budget (DSG) balance", function (i) {
-        var d = list[i].dsg && list[i].dsg[year];
-        return d && d.balance != null ? fmtMoney(d.balance, true) : "—";
+      // The council's Dedicated Schools Grant balance (all four blocks), with its own year (the latest it has, which can
+      // differ from the schools' year) and "provisional" where the source says so.
+      t.row("Dedicated Schools Grant balance (all four blocks)", function (i) {
+        var dsg = list[i].dsg || {}, y = dsg[year] && dsg[year].balance != null ? year : null;
+        if (!y) Object.keys(dsg).sort().forEach(function (k) { if (dsg[k] && dsg[k].balance != null) y = k; });
+        if (!y) return "—";
+        var d = dsg[y], pp = isNum(d.per_pupil) ? d.per_pupil : isNum(d.balance_pp) ? d.balance_pp : null, box = el("span", null, fmtMoney(d.balance, true));
+        var note = y + (d.provisional ? ", provisional" : "") + (pp != null ? "; " + fmtExact(pp, true) + " per pupil at the council's schools on this site" : "");
+        box.appendChild(el("small", null, " (" + note + ")"));
+        return box;
       });
       return t.wrap;
     }

@@ -2,9 +2,11 @@
 from collections import Counter
 from html.parser import HTMLParser
 import json
+import math
 import os
 from pathlib import Path
 import re
+import statistics
 import sys
 import tempfile
 import time
@@ -94,6 +96,11 @@ def write_dsg(path, code="204", name="Hackney"):
         "former_las": {}, "interventions": {"safety_valve": [code], "delivering_better_value": []}}), encoding="utf-8")
     return path
 
+
+
+def unversioned(html):
+    """Built pages carry /assets/<name>?v=<hash>; compare them with the unversioned head constants."""
+    return re.sub(r"\?v=[0-9a-f]{10}", "", html)
 
 class Balance(HTMLParser):
     """Checks that non-void elements open and close in order (a HeadMetadata-like parser)."""
@@ -224,9 +231,10 @@ class BuildMoneyTest(unittest.TestCase):
             parsed = Balance(html)
             self.assertEqual(parsed.errors, [], page)
             self.assertTrue(parsed.canonical and parsed.canonical.startswith(BASE_MONEY + "/"), (page, parsed.canonical))
-            self.assertIn('href="/assets/app.css"', html)
-            self.assertIn('src="/assets/app.js"', html)
-            self.assertIn('id="q"', html)
+            self.assertRegex(html, r'href="/assets/app\.css\?v=[0-9a-f]{10}"')  # versioned at write time
+            self.assertRegex(html, r'src="/assets/app\.js\?v=[0-9a-f]{10}"')
+            # Home keeps its one large finder; other pages keep the header combobox.
+            self.assertIn('id="find"' if page == self.out / "index.html" else 'id="q"', html)
             self.assertIn("data-pin-count", html)
         stub = self.read("search")
         self.assertIn("noindex", stub)
@@ -324,7 +332,7 @@ class BuildMoneyTest(unittest.TestCase):
         kinds = {e["t"] for e in search}
         self.assertEqual(kinds, {"school", "council", "constituency", "trust"})
         for e in search:
-            self.assertEqual(set(e), {"t", "id", "name", "sub", "status", "p"})
+            self.assertEqual(set(e), {"t", "id", "name", "sub", "status", "p"} | ({"ph"} if e["t"] == "school" else set()))
             self.assertTrue(e["p"].startswith("/") and e["p"].endswith("/") and "/money/" not in e["p"], e)
         by_id = {(e["t"], e["id"]): e for e in search}
         self.assertEqual(by_id[("school", "100000")]["status"], "in_deficit")
@@ -755,8 +763,10 @@ class HardeningTest(unittest.TestCase):
         self.assertLess(elapsed, 60, f"build took {elapsed:.1f}s")
 
 
-CTX_KEYS = {"series", "profile", "timeline", "similar", "similar_series", "council", "england", "pta_national", "ifs", "real_label",
-            "check_url", "sir_url"}
+CTX_KEYS = {"series", "profile", "timeline", "similar", "similar_series", "similar_meta", "council", "england", "pta_national", "ifs",
+            "real_label", "check_url", "sir_url"}
+# SHARED SERIES keys every series carries. Other units may add keys (C10: data-honesty adds 'reserve_basis'),
+# so tests check SERIES_KEYS <= set(series), never equality.
 SERIES_KEYS = {"years", "source", "pupils", "m", "gap", "pta", "flags", "trust_central_pp"}
 
 
@@ -948,7 +958,7 @@ class WaveBTest(unittest.TestCase):
         raw = (money / "data/sx/100099.json").read_text(encoding="utf-8")
         doc = json.loads(raw)
         self.assertNotIn(": ", raw)
-        self.assertEqual(set(doc), SERIES_KEYS)
+        self.assertLessEqual(SERIES_KEYS, set(doc))
         self.assertEqual(len(doc["years"]), 8)
         self.assertTrue(build_money.SX_CORE <= set(doc["m"]), build_money.SX_CORE - set(doc["m"]))
         self.assertEqual(doc["m"]["total_income"]["2024-25"]["pp"], round(2_345_678 / 412.5))
@@ -993,7 +1003,8 @@ class WaveBTest(unittest.TestCase):
         # Act
         sx = build_money.local_series(rows, pta)
         # Assert
-        self.assertEqual(set(sx), SERIES_KEYS)
+        self.assertLessEqual(SERIES_KEYS, set(sx))
+        self.assertEqual(sx["reserve_basis"], "own")
         self.assertEqual(sx["years"], ["2022-23", "2023-24", "2024-25"])
         self.assertEqual(sx["source"], {"2022-23": "CFR", "2023-24": "CFR", "2024-25": "AAR"})
         self.assertEqual(sx["m"]["total_income"]["2022-23"]["v"], 2_000_000)
@@ -1045,8 +1056,8 @@ class WaveBTest(unittest.TestCase):
         money, summary = self.build([("204", "Hackney")], {"204": schools}, rows)
         # Assert: the ctx keys, URLs and medians follow the SHARED contract.
         ctx = fake.ctxs["100000"]
-        self.assertEqual(set(ctx), CTX_KEYS)
-        self.assertEqual(set(ctx["series"]), SERIES_KEYS)
+        self.assertLessEqual(CTX_KEYS, set(ctx))
+        self.assertLessEqual(SERIES_KEYS, set(ctx["series"]))
         self.assertEqual(ctx["check_url"], "https://financial-benchmarking-and-insights-tool.education.gov.uk/school/100000")
         self.assertEqual(ctx["sir_url"], "https://www.schoolsinreach.com/school/100000-peer-0/")
         self.assertEqual(ctx["similar"]["teaching_staff"], round(1_000_000 / 300))
@@ -1058,7 +1069,7 @@ class WaveBTest(unittest.TestCase):
         self.assertTrue(ctx["ifs"])
         # The page is wrapped with the dashboard's head and its own indexable flag, under the school budget.
         html = self.read(money, "school", "100000-peer-0")
-        self.assertIn(build_money.SCHOOL_HEAD, html)
+        self.assertIn(build_money.SCHOOL_HEAD, unversioned(html))
         self.assertIn('content="noindex,follow"', html)
         self.assertGreater(len(html.encode("utf-8")), build_money.PAGE_BUDGET)
         self.assertNotIn("/school/100000-peer-0/", self.sitemap(money))
@@ -1100,7 +1111,7 @@ class WaveBTest(unittest.TestCase):
         for path in ("england", "areas", "areas/london", "council", "council/hackney", "constituency/hackney-north-and-stoke-newington",
                      "trust", "trust/good-trust", "debts", "ptfa"):
             html = self.read(money, *path.split("/"))
-            self.assertIn(build_money.AREA_HEAD if path != "areas" else "/assets/areas.css", html, path)
+            self.assertIn(build_money.AREA_HEAD if path != "areas" else "/assets/areas.css", unversioned(html), path)
             self.assertNotIn("noindex", html, path)
         home = self.read(money)
         self.assertIn('data-headline="England"', home)
@@ -1123,11 +1134,15 @@ class WaveBTest(unittest.TestCase):
                          {"204": ("204", "Hackney", "/council/hackney/", "London")})
         # Paging: intro and outro on page 1 only; later pages get the title, a way back, filters, the table and the pager.
         council_pages = ["council/hackney"] + [f"council/hackney/{p.name}" for p in sorted((money / "council/hackney").iterdir()) if p.is_dir()]
-        self.assertGreater(len(council_pages), 2)
+        self.assertGreaterEqual(len(council_pages), 2)
         listed = Counter()
         for n, path in enumerate(council_pages, 1):
             html = self.read(money, *path.split("/"))
-            self.assertLess(len(html.encode("utf-8")), build_money.AREA_PAGE_TARGET, path)
+            # Page 1 holds AREA_TABLE_ROWS schools within its own allowance; later pages keep the target.
+            limit = build_money.AREA_PAGE_TARGET + (build_money.AREA_TABLE_ALLOWANCE if n == 1 else 0)
+            self.assertLess(len(html.encode("utf-8")), limit, path)
+            if n == 1:
+                self.assertEqual(len(re.findall(r'data-preview="school:(\d+)"', html)), build_money.AREA_TABLE_ROWS)
             self.assertEqual("INTRO-council" in html, n == 1, path)
             self.assertEqual("OUTRO-council" in html, n == 1, path)
             self.assertIn("data-filters", html)
@@ -1139,10 +1154,12 @@ class WaveBTest(unittest.TestCase):
             listed.update(re.findall(r'data-preview="school:(\d+)"', html))
         self.assertEqual(set(listed), {i["urn"] for i in map(lambda s: {"urn": str(s["urn"])}, schools)})
         self.assertEqual(set(listed.values()), {1}, "each school sits in exactly one row")
-        # Every non-school page stays under the target.
+        # Every non-school page stays under the target, but for the first page of a council's or constituency's schools.
+        firsts = {money / "council/hackney/index.html", money / "constituency/hackney-north-and-stoke-newington/index.html"}
         for page in money.rglob("*.html"):
             if "school" not in page.relative_to(money).parts[:1]:
-                self.assertLess(page.stat().st_size, build_money.AREA_PAGE_TARGET, page)
+                extra = build_money.AREA_TABLE_ALLOWANCE if page in firsts else 0
+                self.assertLess(page.stat().st_size, build_money.AREA_PAGE_TARGET + extra, page)
         self.assertNotIn("Plain-English guides", self.read(money, "ptfa"))
 
     def test_paged_keeps_one_row_per_page_when_the_frame_is_already_big(self):
@@ -1370,6 +1387,816 @@ class DeployFilesTest(unittest.TestCase):
         www = (ROOT / "deploy/railway/deploy.sh").read_text(encoding="utf-8")
         self.assertNotIn("build_money", www.split("\n# School Money is a separate service")[-1].split("\n", 2)[-1])
         self.assertNotIn("Money payload", www)
+
+
+class AssetVersionTest(unittest.TestCase):
+    def test_asset_links_carry_a_content_hash_that_changes_with_the_file(self):
+        # Arrange
+        with tempfile.TemporaryDirectory() as tmp:
+            js = Path(tmp) / "app.js"
+            js.write_text("one", encoding="utf-8")
+            first = build_money.asset_versions([js])
+            js.write_text("two", encoding="utf-8")
+            second = build_money.asset_versions([js])
+        html = '<link rel="stylesheet" href="/assets/app.css"><script src="/assets/app.js" defer></script><a href="/assets/other.pdf">'
+        # Act
+        out = build_money.versioned(html, {"app.js": second["app.js"], "app.css": "c0ffee1234"})
+        # Assert
+        self.assertNotEqual(first["app.js"], second["app.js"])
+        self.assertIn(f'src="/assets/app.js?v={second["app.js"]}"', out)
+        self.assertIn('href="/assets/app.css?v=c0ffee1234"', out)
+        self.assertIn('href="/assets/other.pdf"', out)  # not one of ours: left alone
+
+
+DEG_PER_MI = 180 / (math.pi * 3958.8)  # degrees of latitude in a mile, on build_money._miles's sphere
+HOME = (51.56, -0.075)
+CFR4 = ("2023-03", "2024-03", "2025-03", "2026-03")   # 2022-23 .. 2025-26
+AAR2 = ("2024-08", "2025-08")                         # 2023-24, 2024-25
+
+
+def north(miles, **extra):
+    """A register school `miles` due north of HOME."""
+    return dict(lat=HOME[0] + miles * DEG_PER_MI, lon=HOME[1], **extra)
+
+
+def year_rows(urn, ends=CFR4, *, spend_pp=6000, pupils=300, reserve_pp=200, source="CFR", **extra):
+    """Full-year rows with the same per-pupil spending and reserve every year."""
+    return [row(urn, end, 2_000_000, spend_pp * pupils, reserve_pp * pupils, source=source, pupils=pupils,
+                total_staff=spend_pp * pupils * 0.8, grant_funding_government=1_900_000, **extra) for end in ends]
+
+
+def walk(value):
+    """Every leaf of a JSON-like value."""
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from walk(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from walk(v)
+    else:
+        yield value
+
+
+class NearbyTest(unittest.TestCase):
+    """build_money.add_nearby through build_model on a register fixture: SHARED 'nearby' contract."""
+
+    def setUp(self):
+        without_other_units(self)
+        saved = build_money.areas
+        build_money.areas = None
+        self.addCleanup(setattr, build_money, "areas", saved)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def model(self, schools, rows, pta=None):
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows, pta)
+        _, items, _ = build_money.build_model(site, history, links, pta_path)
+        return {i["urn"]: i for i in items}
+
+    def neighbourhood(self):
+        """Home Primary, nine primaries 0.2 to 1.8 miles north, and nearer schools that must never be listed."""
+        spend = {1: 6500, 2: 6000, 3: 7000, 4: 5500, 5: 6200, 6: 5800, 7: 6100, 8: 5900, 9: 9999}
+        schools = [school(100000, "Home Primary", lat=HOME[0], lon=HOME[1], fsm_pct=15.46)]
+        rows = year_rows("100000", pupils=320, spend_pp=6000, reserve_pp=300)
+        rows[-2]["pupils"] = 310  # 2024-25: a different roll from 2025-26
+        for k, pp in spend.items():
+            urn = str(100000 + k)
+            schools.append(school(int(urn), f"Neighbour {k}", **north(0.2 * k), fsm_pct=10 + k))
+            own = year_rows(urn, spend_pp=pp, reserve_pp=100 * k)
+            if k == 3:
+                own[-1]["suspect"] = ["total_expenditure"]  # Neighbour 3's 2025-26 spending is doubtful
+            rows += own
+        extras = [
+            school(100050, "Independent Next Door", type="Other independent school", type_group="Independent schools", **north(0.05)),
+            school(100051, "Secondary Next Door", phase="Secondary", **north(0.06)),
+            school(100052, "Federation Member", **north(0.07)),
+            school(100053, "Closed Next Door", status="Closed", **north(0.08)),
+            school(100054, "College Next Door", type="Further education", **north(0.09)),
+            school(100055, "Nowhere Primary"),
+            school(100056, "Part Year Primary", **north(0.1)),
+        ]
+        schools += extras
+        rows += year_rows("100050") + year_rows("100051", phase="secondary") + year_rows("100053") + year_rows("100054") + year_rows("100055")
+        rows += [row("100052", "2026-03", 0, 0, 0, did_not_supply=True, lead_laestab="2040000")]
+        rows += [row("100056", "2026-03", 1_000_000, 900_000, 50_000, period_months=7)]
+        pta = {"100000": [{"charity_number": 1, "name": "Friends of Home", "status": "Registered", "registered": "2001-01-01", "removed": None,
+                           "latest_income": 32_000, "history": [{"period_end": "2024-08", "income": 31_000}, {"period_end": "2025-08", "income": 32_000}],
+                           "match": {"method": "postcode", "evidence": "x", "confidence": "high"}}],
+               "100001": [{"charity_number": 2, "name": "Friends of One", "status": "Registered", "registered": "2001-01-01", "removed": None,
+                           "latest_income": 9_000, "history": [{"period_end": "2023-08", "income": 9_000}],
+                           "match": {"method": "llm", "evidence": "x", "confidence": "medium"}}],
+               "100002": [{"charity_number": 3, "name": "Friends of Two", "status": "Registered", "registered": "2001-01-01", "removed": None,
+                           "latest_income": 5_500, "history": [{"period_end": "2015-08", "income": 5_500}],
+                           "match": {"method": "postcode", "evidence": "x", "confidence": "high"}}]}
+        return schools, rows, pta, spend
+
+    def test_lists_the_eight_nearest_of_the_same_phase_nearest_first(self):
+        # Arrange
+        schools, rows, pta, _ = self.neighbourhood()
+
+        # Act
+        nb = self.model(schools, rows, pta)["100000"]["nearby"]
+
+        # Assert
+        self.assertEqual([r["urn"] for r in nb["schools"]], [str(100000 + k) for k in range(1, 9)])
+        self.assertEqual([r["mi"] for r in nb["schools"]], [0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6])
+        self.assertEqual(nb["radius_mi"], 1.6)
+        self.assertEqual((nb["phase"], nb["year"]), ("Primary", "2025-26"))
+        self.assertEqual(nb["schools"][0]["name"], "Neighbour 1")
+        self.assertEqual(nb["schools"][0]["p"], "/school/100001-neighbour-1/")
+        self.assertEqual(nb["self"]["mi"], 0)
+        self.assertEqual(nb["self"]["urn"], "100000")
+        self.assertEqual(len(nb["schools"]), build_money.NEARBY_N)
+
+    def test_per_pupil_values_use_that_years_pupils_and_unknowns_are_omitted(self):
+        # Arrange
+        schools, rows, pta, spend = self.neighbourhood()
+
+        # Act
+        items = self.model(schools, rows, pta)
+        nb = items["100000"]["nearby"]
+        me, first, third = nb["self"], nb["schools"][0], nb["schools"][2]
+
+        # Assert
+        latest = items["100000"]["latest"]
+        self.assertEqual(me["pupils"], 320)
+        self.assertEqual(me["spend_pp"], round(latest["total_expenditure"] / latest["pupils"]))
+        self.assertEqual(me["income_pp"], round(2_000_000 / 320))
+        self.assertEqual(me["gov_pp"], round(1_900_000 / 320))
+        self.assertEqual(me["reserve_pp"], 300)
+        self.assertEqual(me["staff_pct"], 80.0)
+        self.assertEqual(me["fsm_pct"], 15.5)
+        self.assertEqual(me["status"], items["100000"]["status"]["status"])
+        self.assertNotIn("academy", me)
+        self.assertEqual(set(me["lines"]), {"teaching_staff", "education_support_staff", "premises", "energy"})
+        self.assertEqual(me["lines"]["teaching_staff"], round(1_000_000 / 320))
+        self.assertEqual(first["spend_pp"], spend[1])
+        self.assertNotIn("lines", first)
+        self.assertNotIn("spend_pp", third)  # flagged suspect
+        self.assertNotIn("staff_pct", third)  # its share needs the doubtful spending
+        self.assertEqual(third["reserve_pp"], 300)
+        for value in walk(nb):
+            self.assertIsNotNone(value)
+
+    def test_ranks_share_the_better_place_on_ties_and_leave_out_suspect_values(self):
+        # Arrange
+        schools, rows, pta, spend = self.neighbourhood()
+
+        # Act
+        nb = self.model(schools, rows, pta)["100000"]["nearby"]
+
+        # Assert: Neighbour 2 ties with Home Primary on £6,000; Neighbour 3's spending is suspect.
+        values = [6000] + [spend[k] for k in (1, 2, 4, 5, 6, 7, 8)]
+        self.assertEqual(nb["rank"]["spend_pp"], {"rank": 1 + sum(v > 6000 for v in values), "of": 8})
+        self.assertEqual(nb["rank"]["spend_pp"]["rank"], 4)
+        self.assertEqual(nb["medians"]["spend_pp"], round(statistics.median(values)))
+        reserves = [300] + [100 * k for k in range(1, 9)]
+        self.assertEqual(nb["rank"]["reserve_pp"], {"rank": 1 + sum(v > 300 for v in reserves), "of": 9})
+        self.assertEqual(nb["medians"]["reserve_pp"], round(statistics.median(reserves)))
+        self.assertEqual(set(nb["line_medians"]), {"teaching_staff", "education_support_staff", "premises", "energy"})
+
+    def test_a_federation_leads_pta_gets_no_per_pupil_figure_from_the_whole_federations_pupils(self):
+        # Arrange: Home Primary's returns are a federation lead's combined ones; its PTA is one school's
+        schools, rows, pta, _ = self.neighbourhood()
+        for r in rows:
+            if r["urn"] == "100000":
+                r["federated"] = "Lead school"
+        # Act
+        me = self.model(schools, rows, pta)["100000"]["nearby"]["self"]
+        # Assert: its total stays, with no per-pupil figure
+        self.assertNotIn("pta_pp", me)
+        self.assertEqual(me["pta_income"], 32_000)
+
+    def test_pta_uses_the_nearest_charity_year_within_two_years_and_needs_three_for_a_median(self):
+        # Arrange
+        schools, rows, pta, _ = self.neighbourhood()
+
+        # Act
+        items = self.model(schools, rows, pta)
+        nb = items["100000"]["nearby"]
+        me, one, two = nb["self"], nb["schools"][0], nb["schools"][1]
+
+        # Assert: 2025-08 falls in the council-run year 2025-26 (April to March).
+        self.assertEqual((me["pta_year"], me["pta_pp"], me["pta_income"]), ("2025-26", round(32_000 / 320), 32_000))
+        self.assertNotIn("pta_confidence", me)
+        self.assertEqual((one["pta_year"], one["pta_pp"], one["pta_confidence"]), ("2023-24", round(9_000 / 300), "medium"))
+        self.assertNotIn("pta_pp", two)  # its only return is ten years from the comparison year
+        self.assertNotIn("pta_pp", nb["medians"])  # two values only
+        self.assertNotIn("pta_pp", nb["rank"])
+
+    def test_independents_colleges_closed_part_year_federation_and_other_phases_never_appear(self):
+        # Arrange
+        schools, rows, pta, _ = self.neighbourhood()
+
+        # Act
+        items = self.model(schools, rows, pta)
+
+        # Assert
+        listed = {r["urn"] for i in items.values() if i.get("nearby") for r in i["nearby"]["schools"]}
+        for urn in ("100050", "100051", "100052", "100053", "100054", "100055", "100056"):
+            self.assertNotIn(urn, listed)
+        self.assertIsNone(items["100052"]["nearby"])  # a federation member's money is in its lead's return
+        self.assertIsNone(items["100056"]["nearby"])  # no full-year return, no status
+        self.assertEqual(items["100055"]["nearby"]["schools"], [])  # no position: no neighbours, still a contract
+        self.assertNotIn("radius_mi", items["100055"]["nearby"])
+        self.assertEqual(items["100051"]["nearby"]["schools"], [])  # the only secondary
+        self.assertEqual(items["100055"]["nearby"]["self"]["spend_pp"], 6000)
+
+    def test_common_year_follows_the_neighbours(self):
+        for academies, expected in ((5, "2024-25"), (3, "2025-26")):
+            with self.subTest(academies=academies):
+                # Arrange: a council-run school (latest 2025-26) among academies (latest 2024-25) and council-run schools.
+                schools = [school(100000, "Home Primary", lat=HOME[0], lon=HOME[1])]
+                rows = year_rows("100000")
+                for k in range(1, 9):
+                    urn = str(100000 + k)
+                    academy = k <= academies
+                    schools.append(school(int(urn), f"Neighbour {k}", **north(0.1 * k), **({"type": "Academy converter"} if academy else {})))
+                    rows += year_rows(urn, AAR2, source="AAR") if academy else year_rows(urn)
+
+                # Act
+                nb = self.model(schools, rows)["100000"]["nearby"]
+
+                # Assert
+                self.assertEqual(nb["year"], expected)
+                self.assertEqual(sum(bool(r.get("academy")) for r in nb["schools"]), academies)
+                with_money = [r for r in nb["schools"] if "spend_pp" in r]
+                self.assertEqual(len(with_money), 8 if expected == "2024-25" else 8 - academies)
+                missing = [r for r in nb["schools"] if "spend_pp" not in r]
+                for r in missing:  # listed, with name and distance, money left out
+                    self.assertEqual(set(r) - {"fsm_pct"}, {"urn", "name", "p", "mi", "academy"})
+
+    def test_status_is_that_of_the_comparison_year(self):
+        # Arrange: Neighbour 1 was in deficit in 2024-25 and recovered in 2025-26.
+        schools = [school(100000, "Home Primary", lat=HOME[0], lon=HOME[1], type="Academy converter")]
+        rows = year_rows("100000", AAR2, source="AAR")
+        for k in range(1, 4):
+            schools.append(school(100000 + k, f"Neighbour {k}", **north(0.1 * k)))
+            rows += year_rows(str(100000 + k))
+        next(r for r in rows if r["urn"] == "100001" and r["year"] == "2024-25")["revenue_reserve"] = -50_000
+
+        # Act
+        items = self.model(schools, rows)
+        nb = items["100000"]["nearby"]
+
+        # Assert
+        self.assertEqual(nb["year"], "2024-25")
+        self.assertTrue(nb["self"]["academy"])
+        self.assertEqual(nb["schools"][0]["status"], "in_deficit")
+        self.assertEqual(items["100001"]["status"]["status"], "healthy")  # 3% of income in 2025-26
+        self.assertEqual(nb["schools"][0]["reserve_pp"], round(-50_000 / 300))
+
+    def test_contract_is_written_into_the_school_json_and_passed_to_the_page(self):
+        # Arrange
+        schools, rows, pta, _ = self.neighbourhood()
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows, pta)
+        fake = FakeSchoolPage()
+        for name, value in (("series", fake_series()), ("school_page", fake)):
+            saved = getattr(build_money, name)
+            setattr(build_money, name, value)
+            self.addCleanup(setattr, build_money, name, saved)
+        out = self.root / "site_money"
+
+        # Act
+        build_money.build(site, history, links, pta_path, out=out, dsg_path=self.root / "no-dsg.json")
+
+        # Assert
+        doc = json.loads((out / "data/s/100000.json").read_text(encoding="utf-8"))
+        self.assertEqual([r["urn"] for r in doc["nearby"]["schools"]], [str(100000 + k) for k in range(1, 9)])
+        self.assertEqual(set(doc["nearby"]) - {"line_medians"}, {"year", "phase", "radius_mi", "self", "schools", "medians", "rank"})
+        self.assertEqual(fake.ctxs["100000"]["nearby"], doc["nearby"])
+        self.assertLessEqual(CTX_KEYS | {"nearby"}, set(fake.ctxs["100000"]))
+        self.assertEqual(json.loads((out / "data/s/100055.json").read_text(encoding="utf-8"))["nearby"]["schools"], [])
+        self.assertNotIn("nearby", fake.ctxs["100055"])  # nothing to show, so the page gets no key
+        self.assertFalse((out / "data/s/100052.json").exists())
+
+    def test_a_page_over_budget_takes_the_first_lighter_body_that_fits(self):
+        # Arrange
+        schools, rows, pta, _ = self.neighbourhood()
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows, pta)
+
+        class Lighter(FakeSchoolPage):
+            def render(self, item, ctx):
+                result = super().render(item, ctx)
+                head = f'<h1>{build_money.esc(item["name"])}: money</h1>'
+                return dict(result, body=head + "x" * build_money.SCHOOL_PAGE_BUDGET,
+                            lighter=[head + "y" * (build_money.SCHOOL_PAGE_BUDGET - 2_000), head + "<p>lighter enough</p>", head])
+
+        for name, value in (("series", fake_series()), ("school_page", Lighter())):
+            saved = getattr(build_money, name)
+            setattr(build_money, name, value)
+            self.addCleanup(setattr, build_money, name, saved)
+        out = self.root / "site_money"
+
+        # Act
+        summary = build_money.build(site, history, links, pta_path, out=out, dsg_path=self.root / "no-dsg.json")
+
+        # Assert
+        html = (out / "school/100000-home-primary/index.html").read_text(encoding="utf-8")
+        self.assertIn("<p>lighter enough</p>", html)
+        self.assertLess(summary["school_page_max"], build_money.SCHOOL_PAGE_BUDGET)
+
+    def test_page_bytes_counts_the_asset_versions_write_adds(self):
+        # Arrange
+        html = '<link rel="stylesheet" href="/assets/app.css"><script src="/assets/app.js"></script>'
+
+        # Act / Assert
+        self.assertEqual(build_money.page_bytes(html), len(html) + 2 * len("?v=0123456789"))
+        self.assertEqual(build_money.page_bytes(html), len(build_money.versioned(html, {"app.css": "a" * 10, "app.js": "b" * 10})))
+
+    def test_phase_labels(self):
+        # Act / Assert
+        self.assertEqual([build_money.phase_label(p) for p in ("primary", "all_through", "All-through", "alternative_provision", "post16",
+                                                              "16 plus", "nursery", "special", "secondary", "middle deemed primary", None)],
+                         ["Primary", "All-through", "All-through", "Alternative provision", "Post-16", "Post-16", "Nursery", "Special",
+                          "Secondary", "Other", "Other"])
+
+
+REAL_LINKS = REAL / "pipeline/.cache/dfe/gias/links.csv"
+REAL_SITE = REAL / "site"
+
+
+@unittest.skipUnless(REAL_HISTORY.exists() and (REAL_SITE / "data/england/las.json").exists(), "real finance history or register missing")
+class RealNearbyTest(unittest.TestCase):
+    """add_nearby on the whole real register (area profiles left out to keep the model quick)."""
+
+    @classmethod
+    def setUpClass(cls):
+        saved = build_money.profile_of, build_money.add_nearby
+        build_money.profile_of, build_money.add_nearby = (lambda item, data_root: None), (lambda schools: None)
+        try:
+            _, cls.schools, _ = build_money.build_model(REAL_SITE, REAL_HISTORY, REAL_LINKS, REAL_PTA)
+        finally:
+            build_money.profile_of, build_money.add_nearby = saved
+        started = time.perf_counter()
+        build_money.add_nearby(cls.schools)
+        cls.elapsed = time.perf_counter() - started
+        cls.by_urn = {s["urn"]: s for s in cls.schools}
+
+    def test_add_nearby_runs_in_a_few_seconds(self):
+        self.assertLess(self.elapsed, 10, f"add_nearby took {self.elapsed:.1f}s")
+
+    def test_william_patten_has_its_real_primary_neighbours_nearest_first(self):
+        # Arrange
+        gold = json.loads((ROOT / "pipeline/money/data/gold/130932.json").read_text(encoding="utf-8"))
+
+        # Act
+        nb = self.by_urn["130932"]["nearby"]
+
+        # Assert
+        self.assertEqual(nb["phase"], "Primary")
+        self.assertEqual(len(nb["schools"]), build_money.NEARBY_N)
+        miles = [r["mi"] for r in nb["schools"]]
+        self.assertEqual(miles, sorted(miles))
+        self.assertLess(nb["radius_mi"], 2)
+        self.assertEqual(nb["radius_mi"], miles[-1])
+        for r in nb["schools"]:
+            other = self.by_urn[r["urn"]]
+            self.assertEqual(build_money.phase_label(other["phase"]), "Primary")
+            self.assertFalse(other["independent"])
+            self.assertIsNone(other["member_of"])
+            self.assertEqual(r["p"], other["path"])
+            self.assertAlmostEqual(r["mi"], build_money._miles(51.561803, -0.074951, other["lat"], other["lon"]), delta=0.05)
+        totals = gold["years"][nb["year"]]["totals"]["pipeline_finance_history"]
+        self.assertEqual(nb["self"]["pupils"], round(totals["pupils"], 1))
+        self.assertEqual(nb["self"]["spend_pp"], round(totals["total_expenditure"] / totals["pupils"]))
+        self.assertEqual(nb["self"]["income_pp"], round(totals["total_income"] / totals["pupils"]))
+        every = [nb["self"]] + nb["schools"]
+        for key, r in nb["rank"].items():
+            values = [x[key] for x in every if key in x]
+            self.assertEqual(r, {"rank": 1 + sum(v > nb["self"][key] for v in values), "of": len(values)}, key)
+            self.assertGreaterEqual(r["of"], build_money.NEARBY_MIN)
+        self.assertIn("spend_pp", nb["rank"])
+
+    def test_every_assessed_school_has_a_contract_and_no_listed_school_is_out_of_scope(self):
+        for s in self.schools:
+            nb = s.get("nearby")
+            if not s["status"] or s["member_of"]:
+                self.assertIsNone(nb, s["urn"])
+                continue
+            self.assertIsNotNone(nb, s["urn"])
+            self.assertLessEqual(len(nb["schools"]), build_money.NEARBY_N)
+            for r in nb["schools"]:
+                other = self.by_urn[r["urn"]]
+                self.assertTrue(other["status"] and not other["independent"] and not other["member_of"], r["urn"])
+                self.assertEqual(build_money.phase_label(other["phase"]), nb["phase"], r["urn"])
+                self.assertNotEqual(r["urn"], s["urn"])
+
+
+class PostcodeIndexTest(unittest.TestCase):
+    def test_exact_postcode_at_district_edge_keeps_its_nearest_schools(self):
+        # Arrange: a long rural district with more than 30 schools near its eastern centre,
+        # a school at its western edge, and a neighbour across the district boundary.
+        def item(urn, lat, lon, postcode="DL8 1AA", **extra):
+            return {"urn": str(urn), "name": f"School {urn}", "school": {"postcode": postcode},
+                    "lat": lat, "lon": lon, "status": None, "path": f"/school/{urn}/", **extra}
+
+        schools = [item(n, 54.30 + n * 0.0001, -1.55) for n in range(40)]
+        schools += [item(100, 54.30, -2.20, "DL8 3RQ"), item(101, 54.30, -2.21, "LA10 5AA"),
+                    item(102, 54.30, -2.22, "LA10 5AB", independent=True),
+                    item(103, 51.55, -0.06, "E8 1AA")]
+        # Act: the same candidate document is re-sorted for an exact postcode by the browser.
+        doc = build_money.postcode_index(schools)["DL8"]
+        # Assert: compare with an exhaustive search at the school and at school-free district edges.
+        listed = [s for s in schools if not s.get("independent")]
+        for lat, lon in [(54.30, -2.20), (54.21, -2.29), (54.35, -1.48), (54.28, -1.90)]:
+            with self.subTest(point=(lat, lon)):
+                distance = lambda s: (build_money._miles(lat, lon, s["lat"], s["lon"]), s["name"])
+                expected = [s["urn"] for s in sorted(listed, key=distance)[:30]]
+                actual = [s["id"] for s in sorted(doc["schools"], key=distance)[:30]]
+                self.assertEqual(actual, expected)
+        self.assertNotIn("102", [s["id"] for s in doc["schools"]])
+        self.assertNotIn("103", [s["id"] for s in doc["schools"]])
+
+    def test_each_district_lists_its_nearest_schools_from_anywhere(self):
+        # Arrange: two N16 schools and one just over the border in E8; one far away in Leeds
+        def item(urn, name, postcode, lat, lon, status=None):
+            return {"urn": urn, "name": name, "school": {"postcode": postcode, "town": "London"}, "lat": lat, "lon": lon,
+                    "status": {"status": status} if status else None, "path": f"/school/{urn}-x/"}
+        schools = [item("1", "William Patten", "N16 0NX", 51.5618, -0.0750, "in_deficit"),
+                   item("2", "Grasmere", "N16 9BG", 51.5590, -0.0830),
+                   item("3", "Over The Road", "E8 2BX", 51.5530, -0.0740),
+                   item("4", "Leeds School", "LS1 1AA", 53.80, -1.55),
+                   dict(item("5", "Independent Next Door", "N16 0AA", 51.5617, -0.0751), independent=True)]
+        # Act
+        index = build_money.postcode_index(schools, nearest=3)
+        # Assert
+        self.assertEqual(set(index), {"N16", "E8", "LS1"})
+        n16 = index["N16"]
+        self.assertEqual([r["id"] for r in n16["schools"]], ["1", "2", "3"])  # E8's school counts for N16 too
+        self.assertEqual(n16["schools"][0]["status"], "in_deficit")
+        self.assertEqual(n16["schools"][0]["sub"], "London N16 0NX")
+        self.assertNotIn("4", [r["id"] for r in n16["schools"]])
+        self.assertNotIn("5", [r["id"] for r in n16["schools"]])  # independents publish no accounts here
+        self.assertEqual(build_money.outcode("n16 0nx"), "N16")
+        self.assertIsNone(build_money.outcode("not a postcode"))
+
+
+
+# ------------------------------------------------------------------ fix wave 1 (areas-build)
+
+def mixed_council(n_cfr=40, n_aar=20, cfr_2024_deficits=10, cfr_2025_deficits=4, aar_deficits=5):
+    """A 60-school council: council-run schools reporting to 2025-26 and academies to 2024-25. In 2024-25
+    cfr_2024_deficits + aar_deficits are in deficit; by their latest returns only cfr_2025_deficits + aar_deficits."""
+    schools, rows = [], []
+    for i in range(n_cfr):
+        urn = str(100000 + i)
+        schools.append(school(int(urn), f"Council School {i:02d}", fsm_pct=20 + i % 7, constituency="Hackney North and Stoke Newington"))
+        for end in ("2023-03", "2024-03", "2025-03", "2026-03"):
+            deficit = (end == "2025-03" and i < cfr_2024_deficits) or (end == "2026-03" and i < cfr_2025_deficits)
+            rows.append(row(urn, end, 2_000_000, 1_990_000, -60_000 if deficit else 120_000, pupils=300 + i))
+    for i in range(n_aar):
+        urn = str(140000 + i)
+        schools.append(school(int(urn), f"Academy {i:02d}", type="Academy converter", fsm_pct=20 + i % 7, trust="Good Trust",
+                              constituency="Hackney North and Stoke Newington"))
+        for end in ("2023-08", "2024-08", "2025-08"):
+            deficit = end == "2025-08" and i < aar_deficits
+            rows.append(row(urn, end, 2_000_000, 1_990_000, -60_000 if deficit else 120_000, source="AAR", pupils=300 + i))
+    return schools, rows
+
+
+def main_of(html):
+    """The page's <main> element only (the shell's header and footer left out)."""
+    return html.split("<main", 1)[1].split("</main>", 1)[0]
+
+
+def table_urns(html):
+    """URNs linked from rows of the page's tables (not the lists above them)."""
+    return [u for t in re.findall(r"<table.*?</table>", html, flags=re.S) for u in re.findall(r'data-preview="school:(\d+)"', t)]
+
+
+def held_health(urns):
+    """status.py with the C4 sixth status given to `urns` (so the build's tolerance is tested whatever status.py has)."""
+    from pipeline.money import status as real
+
+    def assess(rows):
+        st = real.assess(rows)
+        if st and rows and str(rows[0].get("urn")) in urns:
+            st = dict(st, status="reserve_held_by_trust", label="Reserve held by the trust", rank=5, reserve=0, reserve_share=0.0,
+                      reason="Its trust holds reserves centrally, so this academy's own balance is zero.")
+        return st
+
+    return types.SimpleNamespace(assess=assess, full_years=real.full_years, reserve_share=real.reserve_share,
+                                 ORDER=list(real.ORDER) + ["reserve_held_by_trust"] * ("reserve_held_by_trust" not in real.ORDER),
+                                 LABELS=dict(real.LABELS, reserve_held_by_trust="Reserve held by the trust"))
+
+
+class FixWaveOneTest(unittest.TestCase):
+    """areas-build's fix wave 1: paging, one benchmark, honest headlines, DSG naming, attribution and the contracts."""
+
+    def setUp(self):
+        without_other_units(self)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.addCleanup(self.tmp.cleanup)
+
+    def patch(self, **modules):
+        for name, value in modules.items():
+            saved = getattr(build_money, name)
+            setattr(build_money, name, value)
+            self.addCleanup(setattr, build_money, name, saved)
+
+    def build(self, schools, rows, pta=None, dsg=None):
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows, pta)
+        out = self.root / "site_money"  # always a temp out, never the real site_money/
+        summary = build_money.build(site, history, links, pta_path, out=out, dsg_path=dsg or self.root / "no-dsg.json")
+        return out, summary
+
+    def read(self, money, *parts):
+        return (money.joinpath(*parts) / "index.html").read_text(encoding="utf-8")
+
+    def dashboards(self):
+        from pipeline.money import area_pages as real_area_pages
+        self.patch(area_pages=real_area_pages)
+
+    # ------------------------------------------------------------ 1. council and constituency paging
+
+    def test_council_and_constituency_first_pages_list_25_of_60_schools(self):
+        for dashboards in (False, True):
+            with self.subTest(dashboards=dashboards):
+                # Arrange: 60 schools in one council and one constituency.
+                if dashboards:
+                    self.dashboards()
+                schools, rows = mixed_council()
+                # Act
+                money, _ = self.build(schools, rows)
+                # Assert: page 1 lists at least 25, later pages carry the rest exactly once.
+                for base in ("council/hackney", "constituency/hackney-north-and-stoke-newington"):
+                    first = self.read(money, *base.split("/"))
+                    self.assertGreaterEqual(len(table_urns(first)), build_money.AREA_TABLE_ROWS, base)
+                    self.assertLess(len(first.encode("utf-8")), build_money.PAGE_BUDGET + build_money.AREA_TABLE_ALLOWANCE, base)
+                    listed = list(table_urns(first))
+                    for page in sorted((money / base).iterdir()):
+                        if page.is_dir() and page.name.isdigit():
+                            later = self.read(money, *base.split("/"), page.name)
+                            self.assertLess(len(later.encode("utf-8")), build_money.PAGE_BUDGET, page)
+                            listed += table_urns(later)
+                    self.assertEqual(sorted(listed), sorted(str(s["urn"]) for s in schools), base)
+
+    def test_chunk_rows_holds_the_first_rows_within_the_allowance(self):
+        # Arrange: rows of 1,000 bytes, room for 3 on any page.
+        weights = [1_000] * 40
+        # Act
+        plain = build_money.chunk_rows(weights, 3_000, 3_000)
+        first25 = build_money.chunk_rows(weights, 3_000, 3_000, 25, 25_000)
+        capped = build_money.chunk_rows(weights, 3_000, 3_000, 25, 10_000)
+        # Assert
+        self.assertEqual(plain[0], (0, 3))
+        self.assertEqual(first25[0], (0, 25))
+        self.assertEqual(first25[1], (25, 28))
+        self.assertEqual(capped[0], (0, 13))   # never past first + allowance
+
+    # ------------------------------------------------------------ 3. honest headlines
+
+    def test_council_lead_description_and_share_preview_state_one_year_and_count(self):
+        # Arrange: 15 of 60 in deficit in 2024-25; only 9 by each school's latest return.
+        self.dashboards()
+        schools, rows = mixed_council()
+        # Act
+        money, _ = self.build(schools, rows)
+        # Assert
+        for base in ("council/hackney", "constituency/hackney-north-and-stoke-newington"):
+            html = self.read(money, *base.split("/"))
+            description = re.search(r'<meta name="description" content="([^"]*)"', html).group(1)
+            preview = re.search(r'<meta property="og:description" content="([^"]*)"', html).group(1)
+            lead = re.sub(r"<[^>]+>", "", re.search(r'<p class="lead">(.*?)</p>', html, re.S).group(1))
+            pattern = r"In (\d{4}-\d{2}), (\d+) of (\d+) "
+            self.assertEqual(re.match(pattern, description).groups(), ("2024-25", "15", "60"), description)
+            self.assertEqual(re.match(pattern, lead).groups(), ("2024-25", "15", "60"), lead)
+            self.assertEqual(preview, description)
+
+    # ------------------------------------------------------------ 2. one benchmark dataset (C2)
+
+    def test_similar_medians_are_one_years_and_the_same_in_ctx_json_and_meta(self):
+        # Arrange: a council-run school (latest 2025-26) whose similar schools are 14 council-run ones and 10 academies
+        # (latest 2024-25); one peer's spending and another's pupils are flagged suspect in 2025-26.
+        schools = [school(100000, "Subject")]
+        rows = [row("100000", end, 2_000_000, 1_990_000, 100_000) for end in ("2024-03", "2025-03", "2026-03")]
+        spend = {}
+        for i in range(1, 15):
+            flags = {"suspect": ["total_expenditure"]} if i == 1 else {"suspect": ["pupils"]} if i == 2 else {}
+            schools.append(school(100000 + i, f"Council Peer {i}"))
+            for end in ("2024-03", "2025-03", "2026-03"):
+                r = row(str(100000 + i), end, 2_000_000, 1_800_000 + 10_000 * i, 100_000, **(flags if end == "2026-03" else {}))
+                rows.append(r)
+                if end == "2026-03" and i not in (1, 2):
+                    spend[i] = r["total_expenditure"] / r["pupils"]
+        for i in range(10):
+            schools.append(school(140000 + i, f"Academy Peer {i}", type="Academy converter"))
+            rows += [row(str(140000 + i), end, 2_000_000, 9_000_000, 100_000, source="AAR") for end in ("2024-08", "2025-08")]
+        fake = FakeSchoolPage()
+        self.patch(series=fake_series(), school_page=fake)
+        # Act
+        money, _ = self.build(schools, rows)
+        # Assert
+        doc = json.loads((money / "data/s/100000.json").read_text(encoding="utf-8"))
+        ctx = fake.ctxs["100000"]
+        self.assertEqual(doc["similar_meta"], ctx["similar_meta"])
+        self.assertEqual((doc["similar_meta"]["year"], doc["similar_meta"]["peers"]), ("2025-26", 14))
+        self.assertEqual(doc["year"], "2025-26")
+        self.assertIn("School Money's similar schools", doc["similar_meta"]["method"])
+        self.assertEqual(doc["similar"]["total_expenditure"], round(statistics.median(spend.values())))  # suspect values left out
+        for key, value in doc["similar"].items():
+            self.assertEqual(ctx["similar"][key], value, key)
+        self.assertEqual(ctx["similar_series"]["total_expenditure"]["2025-26"], doc["similar"]["total_expenditure"])
+
+    def test_fallback_school_page_names_its_benchmark_and_offers_the_report_link(self):
+        # Arrange
+        schools = [school(100000 + i, f"School {i}") for i in range(14)]
+        rows = [r for i in range(14) for r in full_rows(str(100000 + i), reserve=40_000 + 5_000 * i)]
+        # Act
+        money, _ = self.build(schools, rows)
+        # Assert
+        html = self.read(money, "school", "100000-school-0")
+        self.assertIn("similar schools (13 schools, 2024-25)", html)
+        status_line = re.search(r'<p class="status-line">(.*?)</p>', html, re.S).group(1)
+        self.assertIn(build_money.REPORT_LINK, status_line)
+        self.assertEqual(main_of(html).count('class="report-link"'), 1)
+
+    # ------------------------------------------------------------ C5 suspect pupils and federations
+
+    def test_suspect_pupils_are_merged_into_row_copies_and_leave_per_pupil_figures_out(self):
+        # Arrange: a federation lead whose 2022-23 return lists one school's pupils against the federation's money.
+        rows = full_rows("100001", years=("2022-03", "2023-03", "2024-03"), federated="Lead school", lead_laestab="2041001")
+        schools = [school(100001, "Lead School", federation="New Wave Federation")]
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows)
+        flagged = lambda rows: {"2023-03": ["pupils"]}  # noqa: E731 - series.suspect_pupils's contract
+        for helper, expected in ((flagged, ["pupils"]), (None, [])):
+            with self.subTest(helper=bool(helper)):
+                stub = types.SimpleNamespace(**dict(vars(fake_series()), **({"suspect_pupils": helper} if helper else {})))
+                self.patch(series=stub)
+                # Act
+                _, items, by_urn = build_money.build_model(site, history, links, pta_path)
+                # Assert
+                item = items[0]
+                year = next(r for r in item["rows"] if r["period_end"] == "2023-03")
+                self.assertEqual(year.get("suspect") or [], expected)
+                self.assertNotIn("pupils", next(r for r in by_urn["100001"] if r["period_end"] == "2023-03").get("suspect") or [])
+                self.assertEqual(build_money.clean_pp(year, "total_income") is None, bool(helper))
+                self.assertEqual(build_money.per_pupil(year, "total_income") is None, bool(helper))
+
+    def test_nearby_entries_name_a_federation_leads_combined_return(self):
+        # Arrange: three neighbours; one is a federation lead school.
+        schools = [school(100000 + i, f"School {i}", lat=51.56 + 0.002 * i, lon=-0.075) for i in range(4)]
+        schools[2]["federation"] = "New Wave Federation"
+        rows = [r for i in range(4) for r in full_rows(str(100000 + i), **({"federated": "Lead school"} if i == 2 else {}))]
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows)
+        # Act
+        _, items, _ = build_money.build_model(site, history, links, pta_path)
+        # Assert
+        entries = {e["urn"]: e for e in items[0]["nearby"]["schools"]}
+        self.assertEqual(entries["100002"]["federation"], "New Wave Federation")
+        self.assertNotIn("federation", entries["100001"])
+
+    def test_combined_deficits_per_pupil_leave_a_federations_money_and_roll_out(self):
+        # Arrange: two schools in deficit; the federation lead's pupils do not match its federation-wide money.
+        schools = [school(100001, "Own School"), school(100002, "Federation Lead", federation="New Wave Federation")]
+        rows = full_rows("100001", reserve=-300_000) + full_rows("100002", reserve=-900_000, pupils=100,
+                                                                 federated="Lead school", suspect=["pupils"])
+        site, history, links, pta_path = make_site(self.root, [("204", "Hackney")], {"204": schools}, rows)
+        _, items, _ = build_money.build_model(site, history, links, pta_path)
+        # Act
+        html = build_money.render_council(items[0]["council"], None)[0][1]
+        # Assert: the total keeps both returns; per pupil is the matched school's £300k over its 300 pupils.
+        lead = re.search(r"with combined deficits of <strong>(.*?)</strong>", html, re.S).group(1)
+        self.assertIn('data-v="1200000"', lead)
+        self.assertIn('data-pp="1000"', lead)
+
+    # ------------------------------------------------------------ C3 reserve basis
+
+    def test_school_json_lists_every_years_reserve_on_one_basis(self):
+        # Arrange: an academy whose latest year carries the trust-share figure and whose earlier year does not.
+        rows = [row("100001", "2024-08", 2_000_000, 1_990_000, 0, source="AAR"),
+                row("100001", "2025-08", 2_000_000, 1_990_000, 0, source="AAR", revenue_reserve_incl_trust_share=150_000)]
+        schools = [school(100001, "Academy", type="Academy converter")]
+        stub = types.SimpleNamespace(**dict(vars(fake_series()), reserve_basis=lambda rows: "own",
+                                            reserve_on_basis=lambda row, basis: row.get("revenue_reserve")))
+        for series_module, basis, reserves in ((None, "incl_trust_share", [None, 150_000]), (stub, "own", [0, 0])):
+            with self.subTest(helpers=series_module is not None):
+                self.patch(series=series_module)
+                # Act
+                money, _ = self.build(schools, rows)
+                # Assert
+                doc = json.loads((money / "data/s/100001.json").read_text(encoding="utf-8"))
+                self.assertEqual(doc["reserve_basis"], basis)
+                self.assertEqual([y["reserve"] for y in doc["years"]], reserves)
+                self.assertEqual(build_money.reserve_of(rows[0]), 0)  # reserve_of keeps its behaviour
+
+    # ------------------------------------------------------------ C4 the sixth status
+
+    def test_reserve_held_by_trust_is_counted_on_its_own_and_explained(self):
+        # Arrange: two of 12 academies get the sixth status; charts.py may not know it yet.
+        self.patch(health=held_health({"140000", "140001"}))
+        schools = [school(140000 + i, f"Academy {i}", type="Academy converter", trust="Good Trust") for i in range(12)]
+        rows = [r for i in range(12) for r in full_rows(str(140000 + i), source="AAR", years=("2024-08", "2025-08"))]
+        # Act
+        money, summary = self.build(schools, rows)
+        # Assert
+        self.assertEqual(summary["statuses"]["reserve_held_by_trust"], 2)
+        council = main_of(self.read(money, "council", "hackney"))
+        self.assertIn("2 academies whose trust holds the reserve centrally are counted on their own", council)
+        self.assertIn("<strong>0 of 12</strong> schools", council)
+        self.assertIn("Reserve held by the trust", main_of(self.read(money, "about")))
+        self.assertIn("◇", self.read(money, "school", "140000-academy-0"))
+        self.assertEqual(json.loads((money / "data/status.json").read_text(encoding="utf-8"))["140000"]["status"], "reserve_held_by_trust")
+        self.assertEqual(build_money.status_label("reserve_held_by_trust"), "Reserve held by the trust")
+
+    # ------------------------------------------------------------ C6, C7, C9
+
+    def test_about_page_has_corrections_and_privacy_from_the_shell_or_its_own_copy(self):
+        # Arrange
+        given = types.SimpleNamespace(corrections_html=lambda: '<h2 id="corrections">From the shell</h2>',
+                                      privacy_html=lambda: '<h2 id="privacy">Shell privacy</h2>')
+        bare = types.SimpleNamespace()
+        # Act
+        self.patch(shell=bare)
+        without = [build_money.shell_section(n, f) for n, f in (("corrections_html", build_money.CORRECTIONS_FALLBACK),
+                                                                  ("privacy_html", build_money.PRIVACY_FALLBACK))]
+        self.patch(shell=given)
+        given_html = [build_money.shell_section(n, "fallback") for n in ("corrections_html", "privacy_html")]
+        # Assert
+        self.assertTrue(without[0].startswith('<h2 id="corrections">') and without[1].startswith('<h2 id="privacy">'))
+        self.assertIn("direct address for corrections", without[0])
+        self.assertIn("api.postcodes.io", without[1])
+        self.assertNotIn("@", "".join(without))
+        self.assertEqual(given_html, ['<h2 id="corrections">From the shell</h2>', '<h2 id="privacy">Shell privacy</h2>'])
+
+    def test_about_page_carries_corrections_privacy_and_the_boundary_notices(self):
+        # Act
+        money, _ = self.build([school(100001, "One")], full_rows("100001"))
+        # Assert
+        about = main_of(self.read(money, "about"))
+        self.assertIn('id="corrections"', about)
+        self.assertIn('id="privacy"', about)
+        self.assertNotIn("schoolsinreach.com/about.html", about)
+        self.assertEqual(about.count("Source: Office for National Statistics licensed under the Open Government Licence v.3.0"), 3)
+        for year in ("2025", "2024", "2021"):
+            self.assertIn(f"Contains OS data © Crown copyright and database right {year}", about)
+
+    def test_compare_results_are_a_plain_list_with_a_status_region(self):
+        # Act
+        money, _ = self.build([school(100001, "One")], full_rows("100001"))
+        # Assert
+        html = self.read(money, "compare")
+        results = re.search(r'<ul id="cmp-results"[^>]*>', html).group(0)
+        self.assertNotIn("listbox", results)
+        self.assertIn('<p id="cmp-status" class="visually-hidden" role="status" aria-live="polite"></p>', html)
+        self.assertNotIn("onsubmit", html)
+
+    def test_charity_links_use_the_register_template(self):
+        # Arrange
+        pta = {"100001": [{"charity_number": "1103834", "name": "William Patten PTFA", "status": "registered",
+                           "history": [{"period_end": "2025-08", "income": 48_547, "expenditure": 40_000}], "match": {"confidence": "high"}}]}
+        # Act
+        url = build_money.charity_url(1103834)
+        money, _ = self.build([school(100001, "William Patten Primary School")], full_rows("100001"), pta)
+        # Assert
+        self.assertEqual(url, "https://register-of-charities.charitycommission.gov.uk/charity-search?p_p_id=uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet"
+                              "&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_regId=1103834"
+                              "&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_subId=0")
+        html = self.read(money, "school", "100001-william-patten-primary-school")
+        self.assertIn(f'href="{build_money.esc(url)}"', html)
+        self.assertNotIn("charity-details/", html)
+
+    # ------------------------------------------------------------ 4. DSG naming and the scope line
+
+    def test_dsg_is_named_with_its_year_denominator_and_provisional_status(self):
+        for dashboards in (False, True):
+            with self.subTest(dashboards=dashboards):
+                # Arrange: la_dsg.json's own note marks 2024-25 provisional.
+                if dashboards:
+                    self.dashboards()
+                dsg = write_dsg(self.root / "dsg.json")
+                doc = json.loads(dsg.read_text(encoding="utf-8"))
+                doc["source"]["notes"] = ["2024-25 is the newest year: as submitted by LAs; treat as provisional."]
+                dsg.write_text(json.dumps(doc), encoding="utf-8")
+                schools, rows = mixed_council(n_cfr=12, n_aar=0, cfr_2024_deficits=2, cfr_2025_deficits=1)
+                # Act
+                money, _ = self.build(schools, rows, dsg=dsg)
+                # Assert
+                council = main_of(self.read(money, "council", "hackney"))
+                self.assertIn("Dedicated Schools Grant balance (all four blocks)", council)
+                self.assertIn("provisional", council)
+                self.assertIn("pupils at the council&#x27;s schools on this site", council)
+                for page in money.rglob("*.html"):
+                    text = page.read_text(encoding="utf-8").lower()
+                    for old in ("high-needs (dsg) balance", "schools budget balance", "high-needs balance"):
+                        self.assertNotIn(old, text, page)
+
+    def test_england_debts_and_council_pages_say_why_counts_sit_below_dfe_totals(self):
+        for dashboards in (False, True):
+            with self.subTest(dashboards=dashboards):
+                # Arrange
+                if dashboards:
+                    self.dashboards()
+                schools, rows = mixed_council(n_cfr=12, n_aar=6)
+                # Act
+                money, _ = self.build(schools, rows)
+                # Assert
+                pages = [("council", "hackney"), ("england",), ("debts",)] if dashboards else [("council", "hackney"), ()]
+                for parts in pages:
+                    self.assertIn("Counts sit below the DfE&#x27;s published totals", self.read(money, *parts), parts)
 
 
 if __name__ == "__main__":
