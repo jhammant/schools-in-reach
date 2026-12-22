@@ -1,4 +1,4 @@
-"""Runs the node tests for assets/tools.js (MoneyTools) with 50 status cases worked out by status.py (47 on the
+"""Runs the node tests for assets/tools.js (MoneyTools) with 52 status cases worked out by status.py (49 on the
 default reserve basis, 3 with an explicit one), so the JS port is checked against the Python it copies, and scans
 tools.js for any network call other than a same-site fetch of a /data/ path. Offline; node is optional (skipped
 without it)."""
@@ -57,8 +57,10 @@ def build_cases():
         ("just under 5% secondary is healthy", [row("2025-03", income=6_000_000, reserve=299_999, phase="secondary")]),
         ("runway exactly 3.0 counts", [overspend[0], dict(overspend[1], revenue_reserve=300_000)]),
         ("runway just over 3.0 does not", [overspend[0], dict(overspend[1], revenue_reserve=300_003)]),
-        ("runway 2.5 rounds half to even", [overspend[0], dict(overspend[1], revenue_reserve=250_000)]),
-        ("runway 0.4 shows the 0.5 floor", [overspend[0], dict(overspend[1], revenue_reserve=40_000)]),
+        ("runway 2.5 rounds up", [overspend[0], dict(overspend[1], revenue_reserve=250_000)]),
+        ("runway 0.2 is within a year", [overspend[0], dict(overspend[1], revenue_reserve=20_000)]),
+        ("runway 0.5 is within a year", [overspend[0], dict(overspend[1], revenue_reserve=50_000)]),
+        ("runway 0.75 is about 1 year", [overspend[0], dict(overspend[1], revenue_reserve=75_000)]),
         ("runway 1.5 is plural", [overspend[0], dict(overspend[1], revenue_reserve=150_000)]),
         ("one overspend only", [row("2024-03", balance=50_000, reserve=250_000), row("2025-03", balance=-50_000, reserve=200_000)]),
         ("healthy, two overspends, watch the trend", [row("2024-03", balance=-10_000, reserve=210_000), row("2025-03", balance=-10_000, reserve=200_000)]),
@@ -120,13 +122,17 @@ class StatusCasesTest(unittest.TestCase):
         results = [health.assess(rows) for _, rows in cases]
         basis_results = [health.assess(rows, basis) for _, rows, basis in build_basis_cases()]
         # Assert
-        self.assertEqual(len(cases), 47)
+        self.assertEqual(len(cases), 49)
         self.assertEqual(len(basis_results), 3)
         self.assertEqual({r["status"] for r in results if r}, set(health.ORDER))
         self.assertEqual({r["reserve_basis"] for r in results if r}, {"own", "incl_trust_share"})
         self.assertEqual([r["reserve_basis"] for r in basis_results], ["own", "incl_trust_share", "own"])
         self.assertGreaterEqual(sum(r is None for r in results), 2)
-        self.assertIn("about 0 year.", next(r["reason"] for (n, _), r in zip(cases, results) if n.startswith("runway 0.4")))
+        reasons = {name: r["reason"] for (name, _), r in zip(cases, results) if r}
+        self.assertTrue(reasons["runway 0.2 is within a year"].endswith("runs out within a year."))
+        self.assertTrue(reasons["runway 0.5 is within a year"].endswith("runs out within a year."))
+        self.assertTrue(reasons["runway 1.5 is plural"].endswith("runs out in about 2 years."))
+        self.assertTrue(reasons["runway 2.5 rounds up"].endswith("runs out in about 3 years."))
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
