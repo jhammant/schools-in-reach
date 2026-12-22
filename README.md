@@ -109,7 +109,10 @@ The generated `site/data/` (about 400 MB) and the 3 GB basemap are not in this
 repository; the pipelines rebuild them. `pipeline/tiles/build.sh` builds the UK
 PMTiles basemap, which the live site serves from S3 behind CloudFront.
 
-Deployment is a container of nginx plus the static site: see `deploy/railway/`.
+Deployment is a container of nginx plus the static site: see `deploy/railway/`. `deploy.sh` ships the
+checkout it runs in, so it first fetches `origin/main` and stops if the checkout is missing any of
+it, or has uncommitted changes in `site/`, `pipeline/` or `deploy/`. `DEPLOY_ANY_CHECKOUT=1` skips
+that check, for an emergency or a deliberate rollback.
 
 ## Admissions data
 
@@ -243,6 +246,13 @@ The pages are static, so the wording changes only when they are rebuilt: rebuild
 on 16 January, 2 March and 17 April 2027 to move to the next date. For the following intake,
 replace the file's dates with newly checked ones and their sources; never roll them forward
 by arithmetic. Without the file, pages carry no season wording.
+
+The hand-written pages (`index.html`, `primary.html`, `apply.html`) carry the wording for both
+sides of the Reception deadline, and `site/js/deadlines.js` shows the right one from the
+visitor's date: `data-before-close="2027-01-15"` up to the end of that day, `data-after-close`
+from the next. Their titles and descriptions, and the line in `llms.txt`, are static: change
+them in the 16 January deploy. The My plan timeline (`site/js/timeline.js`) works its dates out
+from today's and moves to the next intake on 1 September.
 
 ### IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia)
 

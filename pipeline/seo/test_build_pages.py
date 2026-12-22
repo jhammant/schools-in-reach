@@ -648,7 +648,7 @@ class DeploymentTest(unittest.TestCase):
                 stub = binaries / name
                 stub.write_text('#!/bin/sh\ntouch "' + str(marker) + '"\nexit 0\n')
                 stub.chmod(0o755)
-            environment = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ["PATH"])
+            environment = dict(os.environ, DEPLOY_ANY_CHECKOUT="1", PATH=str(binaries) + os.pathsep + os.environ["PATH"])
             result = subprocess.run(["bash", str(target)], env=environment, text=True, capture_output=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("Deploy aborted", result.stderr)
