@@ -1333,6 +1333,17 @@ def _atomic_write(path, data):
     os.replace(tmp, path)
 
 
+def _write_if_changed(path, data):
+    """_atomic_write, unless the file already says the same with another "generated" time: its modification time then
+    keeps telling the morning deploy when the content last changed."""
+    try:
+        old = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    if not isinstance(old, dict) or dict(old, generated=None) != dict(json.loads(json.dumps(data)), generated=None):
+        _atomic_write(path, data)
+
+
 def _atomic_lines(path, rows):
     path = Path(path)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
@@ -1401,7 +1412,8 @@ def is_final(line) -> bool:
 
 
 def write_outputs(out, latest) -> dict:
-    """pta_crawl.json, pta_crawl_review.json and the state file, rebuilt from the journal's latest lines."""
+    """pta_crawl.json, pta_crawl_review.json and the state file, rebuilt from the journal's latest lines; a file
+    whose content has not changed is left alone."""
     found = {urn: line["hits"] for urn, line in latest.items() if line.get("hits")}
     review = {urn: line["review"] for urn, line in latest.items() if line.get("review")}
     kept, held = split_widespread(found)
@@ -1414,18 +1426,18 @@ def write_outputs(out, latest) -> dict:
             "requests": sum(line.get("requests") or 0 for line in latest.values()),
             "held_schools": len(held), "review_schools": len(review),
             "tls_unverified": sum(1 for line in latest.values() if line.get("tls_unverified"))}
-    _atomic_write(out, {"generated": now, "user_agent": USER_AGENT, "meta": meta,
-                        "schools": {urn: kept[urn] for urn in sorted(kept)}})
-    _atomic_write(review_path(out), {
+    _write_if_changed(out, {"generated": now, "user_agent": USER_AGENT, "meta": meta,
+                            "schools": {urn: kept[urn] for urn in sorted(kept)}})
+    _write_if_changed(review_path(out), {
         "generated": now,
         "note": ("Charity numbers that pass the register, parents'-association and PTA-wording checks on a school's "
                  "website but do not agree with that school's name, postcode or domain. For a person to check; "
                  "never merged."),
         "schools": {urn: review[urn] for urn in sorted(review)}})
     failed = sorted(set(by["error"]) | set(by["incomplete"]) | set(by["slow"]) | set(by["crawler_error"]))
-    _atomic_write(state_path(out), {"generated": now, "no_pta": sorted(by["no_pta"]), "robots": sorted(by["robots"]),
-                                    "blocked": sorted(by["blocked"]), "skipped": sorted(by["skipped"]),
-                                    "review": sorted(by["review_only"]), "failed": failed, "held": held})
+    _write_if_changed(state_path(out), {"generated": now, "no_pta": sorted(by["no_pta"]), "robots": sorted(by["robots"]),
+                                        "blocked": sorted(by["blocked"]), "skipped": sorted(by["skipped"]),
+                                        "review": sorted(by["review_only"]), "failed": failed, "held": held})
     return {"kept": kept, "held": held, "review": review, "outcomes": outcomes, "failed": failed}
 
 

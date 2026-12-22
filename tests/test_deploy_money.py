@@ -1,4 +1,5 @@
-"""deploy/money: the pre-deploy site check (check_site.py) against temp dirs, and the nginx security headers.
+"""deploy/money: the pre-deploy site check (check_site.py) against temp dirs, the morning deploy script against a
+temp repo of stubs, and the nginx security headers.
 
 The Content-Security-Policy is checked against what a fixture build actually loads: every external script, stylesheet
 and image in the built pages, the libraries the shipped scripts load on demand (PptxGenJS, mp4-muxer, qrcode), the
@@ -16,13 +17,20 @@ import base64
 import hashlib
 import importlib.util
 import io
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
+
+from pipeline.money import pta_accounts_view, pta_crawl
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy" / "money"
@@ -189,6 +197,407 @@ class DeployScriptTest(unittest.TestCase):
         # Assert
         self.assertIn("COPY security-headers.conf /etc/nginx/snippets/security-headers.conf", docker)
         self.assertIn("include /etc/nginx/snippets/security-headers.conf;", template)
+
+
+class MorningDeployTest(unittest.TestCase):
+    """morning_deploy.sh, copied into a temp git repo whose pta, pta_accounts, pytest and deploy.sh are stubs that log
+    their name to calls.log. The deploy stub leaves an archive beside itself, as the real one does. Only pta_crawl.py
+    (with its data folder pointed at the temp repo) and pta_accounts_view.py are the real modules."""
+
+    LIVE = str(pta_crawl.MAIN)   # no test may write there
+    NO_NEWS = "no new parents' association data since the last deploy"
+    PTA_STUB = """
+import argparse, json, sys
+from pathlib import Path
+root = Path(__file__).resolve().parents[2]
+cache = root / "pipeline/.cache/money"
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, default=cache / "pta.json")
+    parser.add_argument("--report", type=Path, default=root / "pipeline/money/REPORT_pta.md")
+    args = parser.parse_args()
+    with open(root.parent / "calls.log", "a") as calls: calls.write("pta\\n")
+    if (root.parent / "pta_fails").exists(): sys.exit("no register")
+    crawl = json.loads((args.out.parent / "pta_crawl.json").read_text())["schools"]
+    args.out.write_text(json.dumps({"generated": "today", "schools": {"100001": [{"charity_number": 1}], **crawl}}))
+    args.report.write_text("rewritten")
+"""
+
+    ACCOUNTS = {"spot_check": {"n": 10, "wrong": 0},
+                "1": {"extracted": True, "facts": {}, "source_url": f"https://{pta_accounts_view.REGISTER_HOST}/1"},
+                "2": {"status": "no accounts online", "checked": "2026-11-17T02:00:00"}}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.repo = self.root / "repo"
+        self.archive = self.repo / "deploy/money/site.tar.zst"
+        self.cache = self.repo / "pipeline/.cache/money"
+        self.mark, self.lock = self.cache / "last_deploy", self.cache / "deploy.lock"
+        for folder in (self.cache, self.repo / "pipeline/money", self.repo / "deploy/money", self.repo / "tests"):
+            folder.mkdir(parents=True, exist_ok=True)
+        crawl = (ROOT / "pipeline/money/pta_crawl.py").read_text(encoding="utf-8").replace(self.LIVE, str(self.repo))
+        self.assertIn(f'MAIN = Path("{self.repo}")', crawl)
+        note = "import sys; from pathlib import Path; open(Path(__file__).resolve().parents[{}] / 'calls.log', 'a').write('{}\\n')\n"
+        for rel, text in {
+                "pipeline/money/__init__.py": "", "pipeline/money/pta_crawl.py": crawl, "pipeline/money/pta.py": self.PTA_STUB,
+                "pipeline/money/pta_accounts.py": note.format(3, "reverify"),
+                "pipeline/money/REPORT_pta.md": "the tracked report",
+                "pytest.py": note.format(1, "tests") + "hook = Path(__file__).resolve().parents[1] / 'during_tests.sh'\n"
+                             "import subprocess; hook.exists() and subprocess.run(['/bin/bash', hook], check=True)\n",
+                "deploy/money/deploy.sh": '#!/bin/bash\necho deploy >>"$(dirname "$0")/../../../calls.log"\n'
+                                          'echo site >"$(dirname "$0")/site.tar.zst"\n',
+                ".gitignore": "pipeline/.cache/\n__pycache__/\ndeploy/money/site.tar.zst\n"}.items():
+            (self.repo / rel).write_text(text, encoding="utf-8")
+        shutil.copy(DEPLOY / "morning_deploy.sh", self.repo / "deploy/money/morning_deploy.sh")
+        shutil.copy(ROOT / "pipeline/money/pta_accounts_view.py", self.repo / "pipeline/money/pta_accounts_view.py")
+        for name in ("deploy.sh", "morning_deploy.sh"):
+            (self.repo / "deploy/money" / name).chmod(0o755)
+        self.git("init", "-q", "-b", "work")
+        self.git("add", ".")
+        self.commit("first")
+        self.fill(self.cache)
+
+    def env(self, **extra):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MONEY_", "GIT_", "PYTHON"))}
+        return {**env, "GIT_CONFIG_GLOBAL": os.devnull, "PYTHONDONTWRITEBYTECODE": "1", **extra}
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args], cwd=cwd or self.repo,
+                              env=self.env(), check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message, cwd=None):
+        self.git("commit", "-q", "--allow-empty", "-m", message, cwd=cwd)
+        return self.git("rev-parse", "HEAD", cwd=cwd)
+
+    def fill(self, cache):
+        """Yesterday's data: one matched school, read accounts, and a crawl journal whose finds are not merged yet."""
+        for name, data in {"pta.json": {"generated": "yesterday", "schools": {"100001": [{"charity_number": 1}]}},
+                           "pta_accounts.json": self.ACCOUNTS}.items():
+            (cache / name).write_text(json.dumps(data), encoding="utf-8")
+            os.utime(cache / name, (time.time() - 86_400,) * 2)
+        self.crawl_finds("130932", cache)
+
+    def crawl_finds(self, urn, cache=None):
+        line = {"urn": urn, "outcome": "hit", "hits": [{"charity_number": int(urn)}], "review": []}
+        with open((cache or self.cache) / "pta_crawl.results.jsonl", "a", encoding="utf-8") as journal:
+            journal.write(json.dumps(line) + "\n")
+
+    def write_accounts(self, number, **changes):
+        doc = dict(self.ACCOUNTS, **{number: dict(self.ACCOUNTS[number], **changes)})
+        (self.cache / "pta_accounts.json").write_text(json.dumps(doc), encoding="utf-8")
+
+    def age_files(self):
+        """A day passes: the cache and the deployed archive are a day older, in the same order. (Bash compares whole
+        seconds, so without it a merge could look no older than the finds of the next run.)"""
+        for path in [*self.cache.iterdir(), *([self.archive] if self.archive.exists() else [])]:
+            then = path.stat().st_mtime - 86_400
+            os.utime(path, (then, then))
+
+    def morning(self, **extra):
+        """One run: (exit code, its log, the stubs it called)."""
+        calls = self.root / "calls.log"
+        calls.unlink(missing_ok=True)
+        done = subprocess.run([str(self.repo / "deploy/money/morning_deploy.sh")], env=self.env(**extra), timeout=300,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return done.returncode, done.stdout, calls.read_text().split() if calls.exists() else []
+
+    def test_a_second_run_with_no_new_data_stops_before_the_tests_and_the_deploy(self):
+        # Arrange: an empty marker, as the script used to leave it, deploys once
+        self.mark.touch()
+        first = self.morning()
+        self.age_files()
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((first[0], first[2]), (0, ["pta", "reverify", "tests", "deploy"]), first[1])
+        self.assertEqual((code, calls), (0, []), log)
+        self.assertIn(self.NO_NEWS, log)
+        self.assertFalse(self.lock.exists())
+
+    def test_files_rewritten_with_the_same_content_are_not_deployed(self):
+        # Arrange: pta.py and the accounts reader ran again and found nothing new
+        self.morning()
+        self.age_files()
+        pta = json.loads((self.cache / "pta.json").read_text())
+        (self.cache / "pta.json").write_text(json.dumps(dict(pta, generated="tomorrow"), indent=1), encoding="utf-8")
+        (self.cache / "pta_accounts.json").touch()
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls), (0, []), log)
+        self.assertIn(self.NO_NEWS, log)
+
+    def test_a_recheck_that_finds_no_accounts_is_not_deployed(self):
+        # Arrange: the nightly reader looked an association up again; the site never shows such a record
+        self.morning()
+        self.age_files()
+        self.write_accounts("2", checked="2026-12-22T02:00:00")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls), (0, []), log)
+        self.assertIn(self.NO_NEWS, log)
+
+    def test_new_crawl_finds_and_new_accounts_are_deployed(self):
+        # Arrange
+        self.morning()
+        self.age_files()
+        # Act
+        self.crawl_finds("130933")
+        found = self.morning()
+        self.write_accounts("1", facts={"fair": 500})
+        read = self.morning()
+        # Assert
+        self.assertEqual(found[2], ["pta", "reverify", "tests", "deploy"], found[1])
+        self.assertIn("130933", json.loads((self.cache / "pta.json").read_text())["schools"])
+        self.assertEqual(read[2], ["reverify", "tests", "deploy"], read[1])
+
+    def test_a_merge_that_fails_is_tried_again_the_next_morning(self):
+        # Arrange
+        self.morning()
+        self.age_files()
+        self.crawl_finds("130933")
+        (self.root / "pta_fails").touch()
+        failed = self.morning()
+        (self.root / "pta_fails").unlink()
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual(failed[2], ["pta"], failed[1])
+        self.assertEqual((code, calls), (0, ["pta", "reverify", "tests", "deploy"]), log)
+
+    def test_unreadable_data_is_not_deployed(self):
+        # Arrange
+        self.morning()
+        (self.cache / "pta_accounts.json").write_text('{"1": ', encoding="utf-8")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls), (1, []), log)
+        self.assertIn("cannot read", log)
+
+    def test_the_tracked_report_is_left_alone(self):
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls[0]), (0, "pta"), log)
+        self.assertEqual((self.repo / "pipeline/money/REPORT_pta.md").read_text(), "the tracked report")
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual((self.cache / "REPORT_pta.md").read_text(), "rewritten")
+
+    def test_a_lock_whose_process_is_gone_is_taken_over(self):
+        # Arrange
+        gone = subprocess.Popen(["/usr/bin/true"])
+        gone.wait()
+        self.lock.mkdir()
+        (self.lock / "pid").write_text(f"{gone.pid}\n")
+        # Act
+        code, log, calls = self.morning(MONEY_DEPLOY_LOCK_WAIT="0")
+        # Assert
+        self.assertEqual((code, calls[-1:]), (0, ["deploy"]), log)
+        self.assertIn("taking over", log)
+        self.assertFalse(self.lock.exists())
+
+    def test_a_lock_that_is_too_old_is_taken_over(self):
+        for name, pid, hours in (("a live process", os.getpid(), 3), ("no process named", None, 1)):
+            with self.subTest(name):
+                # Arrange
+                self.mark.unlink(missing_ok=True)
+                self.lock.mkdir()
+                if pid:
+                    (self.lock / "pid").write_text(f"{pid}\n")
+                os.utime(self.lock, (time.time() - hours * 3_600 - 100,) * 2)
+                # Act
+                code, log, calls = self.morning(MONEY_DEPLOY_LOCK_WAIT="0")
+                # Assert
+                self.assertEqual((code, calls[-1:]), (0, ["deploy"]), log)
+
+    def test_a_live_lock_makes_the_job_give_up_and_stays(self):
+        for name, pid, hours in (("a live process", os.getpid(), 0), ("a slow deploy", os.getpid(), 2.9),
+                                 ("no process named", None, 0)):
+            with self.subTest(name):
+                # Arrange
+                shutil.rmtree(self.lock, ignore_errors=True)
+                self.lock.mkdir()
+                if pid:
+                    (self.lock / "pid").write_text(f"{pid}\n")
+                os.utime(self.lock, (time.time() - hours * 3_600,) * 2)
+                # Act
+                code, log, calls = self.morning(MONEY_DEPLOY_LOCK_WAIT="1")
+                # Assert
+                self.assertEqual((code, calls), (1, []), log)
+                self.assertIn("gave up", log)
+                self.assertTrue(self.lock.exists())
+
+    def test_two_runs_that_find_the_same_stale_lock_do_not_both_take_it(self):
+        # Arrange: a crash left a lock. The first run stops just before it removes that lock, for as long as the second
+        # needs to find it stale, take it over and get as far as the tests (3 s when the second is kept out).
+        self.lock.mkdir()
+        (self.lock / "pid").write_text("999999\n")
+        reached, taken = self.root / "reached", self.root / "taken"
+        (self.root / "during_tests.sh").write_text(f"touch '{taken}'; sleep 3\n")
+        shim = self.root / "home/.local/bin/rm"
+        shim.parent.mkdir(parents=True)
+        shim.write_text(f"#!/bin/bash\ntouch '{reached}'\n"
+                        f"for _ in $(seq 30); do [ -e '{taken}' ] && break; sleep 0.1; done\nexec /bin/rm \"$@\"\n")
+        shim.chmod(0o755)
+        script = [str(self.repo / "deploy/money/morning_deploy.sh")]
+        first = subprocess.Popen(script, env=self.env(HOME=str(self.root / "home"), MONEY_DEPLOY_LOCK_WAIT="0"),
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        limit = time.time() + 30
+        while not reached.exists() and time.time() < limit:
+            time.sleep(0.05)
+        # Act
+        second = subprocess.run(script, env=self.env(MONEY_DEPLOY_LOCK_WAIT="0"), timeout=300, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        log, _ = first.communicate(timeout=300)
+        # Assert
+        self.assertEqual(sorted([first.returncode, second.returncode]), [0, 1], log + second.stdout)
+        self.assertEqual((self.root / "calls.log").read_text().split().count("deploy"), 1)
+
+    def deploy_by_hand(self, repo=None):
+        """deploy.sh without the morning job. The upload that follows the archive takes time: git and Bash compare whole
+        seconds, so a checkout switched back in the archive's own second would look switched before it."""
+        subprocess.run([str((repo or self.repo) / "deploy/money/deploy.sh")], env=self.env(), check=True)
+        time.sleep(1.1)
+
+    def test_a_checkout_without_a_commit_deployed_by_hand_is_refused(self):
+        # Arrange: this job deployed the first commit, deploy.sh was run by hand on a second, and the checkout went back
+        self.morning()
+        self.age_files()
+        self.git("checkout", "-q", "-b", "newer")
+        by_hand = self.commit("second")
+        self.deploy_by_hand()
+        self.git("checkout", "-q", "work")
+        self.crawl_finds("130933")
+        # Act
+        refused = self.morning()
+        allowed = self.morning(MONEY_DEPLOY_ANY_COMMIT="1")
+        self.age_files()
+        self.crawl_finds("130934")
+        next_day = self.morning()
+        # Assert: the override deploys, and what it deployed is then the live commit
+        self.assertEqual((refused[0], refused[2]), (1, []), refused[1])
+        self.assertIn(f"does not contain {by_hand[:9]}", refused[1])
+        self.assertEqual((allowed[0], allowed[2][-1:]), (0, ["deploy"]), allowed[1])
+        self.assertEqual((next_day[0], next_day[2][-1:]), (0, ["deploy"]), next_day[1])
+
+    def test_a_checkout_with_the_commit_deployed_by_hand_is_accepted(self):
+        # Arrange
+        self.morning()
+        self.age_files()
+        self.commit("second")
+        self.deploy_by_hand()
+        self.commit("third")
+        self.crawl_finds("130933")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls[-1:]), (0, ["deploy"]), log)
+
+    def test_a_deploy_by_hand_from_another_worktree_counts(self):
+        # Arrange
+        self.morning()
+        self.age_files()
+        other = self.root / "other tree"
+        self.git("worktree", "add", "-q", "-b", "newer", str(other))
+        by_hand = self.commit("second", cwd=other)
+        self.deploy_by_hand(other)
+        self.crawl_finds("130933")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls), (1, []), log)
+        self.assertIn(f"does not contain {by_hand[:9]}", log)
+
+    def test_a_run_killed_between_the_upload_and_the_marker_counts(self):
+        # Arrange
+        self.morning()
+        self.age_files()
+        self.git("checkout", "-q", "-b", "newer")
+        killed = self.commit("second")
+        self.crawl_finds("130933")
+        stub = self.root / "killed_deploy.sh"
+        stub.write_text(f"#!/bin/bash\n'{self.repo}/deploy/money/deploy.sh'\nsleep 1.1\nkill -9 $PPID\n")
+        stub.chmod(0o755)
+        self.assertEqual(self.morning(MONEY_DEPLOY_CMD=str(stub))[0], -9)
+        self.git("checkout", "-q", "work")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls), (1, []), log)
+        self.assertIn(f"does not contain {killed[:9]}", log)
+
+    def test_the_real_deploy_script_leaves_the_archive_these_checks_read(self):
+        # Arrange
+        script = (DEPLOY / "deploy.sh").read_text(encoding="utf-8")
+        # Assert: written beside the script, before the upload, and not deleted after it
+        self.assertIn('HERE="$(cd "$(dirname "$0")" && pwd)"', script)
+        self.assertLess(script.index('-o "$HERE/site.tar.zst"'), script.index("railway up --detach"))
+        self.assertNotIn("site.tar.zst", script[script.index("railway up --detach"):])
+
+    def test_a_checkout_without_the_deployed_commit_is_refused(self):
+        # Arrange: deployed from a second commit, then the checkout is switched to a branch without it
+        self.git("branch", "older")
+        deployed = self.commit("second")
+        self.morning()
+        self.age_files()
+        self.git("checkout", "-q", "older")
+        self.crawl_finds("130933")
+        # Act
+        refused = self.morning()
+        allowed = self.morning(MONEY_DEPLOY_ANY_COMMIT="1")
+        # Assert
+        self.assertEqual((refused[0], refused[2]), (1, []), refused[1])
+        self.assertIn(f"does not contain {deployed[:9]}", refused[1])
+        self.assertEqual((allowed[0], allowed[2][-1:]), (0, ["deploy"]), allowed[1])
+        self.assertIn(self.git("rev-parse", "older"), self.mark.read_text())
+
+    def test_a_merge_of_the_deployed_branch_is_accepted(self):
+        # Arrange
+        self.git("branch", "main")
+        self.commit("second")
+        self.morning()
+        self.age_files()
+        self.git("checkout", "-q", "main")
+        self.commit("elsewhere")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "work")
+        self.crawl_finds("130933")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls[-1:]), (0, ["deploy"]), log)
+
+    def test_a_checkout_switched_while_the_tests_run_is_refused(self):
+        # Arrange
+        self.git("branch", "older")
+        self.commit("second")
+        self.morning()
+        self.age_files()
+        self.crawl_finds("130933")
+        (self.root / "during_tests.sh").write_text(f"git -C '{self.repo}' checkout -q older\n")
+        # Act
+        code, log, calls = self.morning()
+        # Assert
+        self.assertEqual((code, calls), (1, ["pta", "reverify", "tests"]), log)
+
+    def test_the_cache_folder_and_the_deploy_command_can_be_overridden(self):
+        # Arrange
+        cache = self.root / "other cache"
+        cache.mkdir()
+        self.fill(cache)
+        before = {p.name: p.read_bytes() for p in self.cache.iterdir()}
+        other = self.root / "other_deploy.sh"
+        other.write_text(f"#!/bin/bash\necho other >>'{self.root}/calls.log'\n")
+        other.chmod(0o755)
+        # Act
+        code, log, calls = self.morning(MONEY_CACHE=str(cache), MONEY_DEPLOY_CMD=str(other))
+        # Assert
+        self.assertEqual((code, calls), (0, ["pta", "reverify", "tests", "other"]), log)
+        self.assertTrue((cache / "last_deploy").exists())
+        self.assertEqual({p.name: p.read_bytes() for p in self.cache.iterdir()}, before)
 
 
 class NginxHeadersTest(unittest.TestCase):
