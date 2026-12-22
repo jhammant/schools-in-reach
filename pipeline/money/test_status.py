@@ -1,7 +1,7 @@
 """Offline tests for the five-step financial health status."""
 import unittest
 
-from pipeline.money import status
+from pipeline.money import build_money, status
 
 
 def year(end, income, spend, reserve, **extra):
@@ -30,6 +30,35 @@ class AssessTest(unittest.TestCase):
         result = status.assess(rows)
         self.assertEqual(result["status"], "heading_for_deficit")
         self.assertLessEqual(result["runway_years"], 3)
+
+    def test_runway_wording_is_never_zero_years_and_rounds_halves_up(self):
+        # Arrange: two years of -100k overspend, so the reserve in £100k is the runway in years
+        wording = {0.2: "within a year", 0.5: "within a year", 0.74: "within a year", 0.75: "in about 1 year",
+                   1.49: "in about 1 year", 1.5: "in about 2 years", 2.5: "in about 3 years", 3.0: "in about 3 years"}
+        for runway, expected in wording.items():
+            with self.subTest(runway=runway):
+                rows = [year("2024-03", 3_000_000, 3_100_000, 400_000),
+                        year("2025-03", 3_000_000, 3_100_000, round(runway * 100_000))]
+                # Act
+                result = status.assess(rows)
+                # Assert
+                self.assertEqual(result["status"], "heading_for_deficit")
+                self.assertAlmostEqual(result["runway_years"], runway)
+                self.assertTrue(result["reason"].endswith(f" reserve runs out {expected}."), result["reason"])
+
+    def test_national_table_words_the_runway_the_same_way(self):
+        # Arrange
+        council = {"code": "204", "name": "Hackney", "path": "/council/hackney/", "schools": []}
+        schools = []
+        for urn, reserve in (("100001", 20_000), ("100002", 100_000), ("100003", 250_000)):
+            rows = [year("2024-03", 3_000_000, 3_100_000, 400_000), year("2025-03", 3_000_000, 3_100_000, reserve)]
+            schools.append({"urn": urn, "name": f"School {urn}", "path": f"/school/{urn}/", "council": council, "academy": False,
+                            "rows": rows, "latest": rows[-1], "status": status.assess(rows)})
+        # Act
+        html = build_money.render_national([], schools, {})
+        # Assert
+        table = html[html.index("Heading for deficit soonest"):html.index("Largest reserves for their size")]
+        self.assertEqual([table.count(f"<div>{cell}</div>") for cell in ("within a year", "1 year", "3 years")], [1, 1, 1], table)
 
     def test_long_runway_overspend_is_not_heading_for_deficit(self):
         rows = [year("2024-03", 3_000_000, 3_010_000, 400_000), year("2025-03", 3_000_000, 3_010_000, 390_000)]

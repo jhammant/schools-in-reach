@@ -1582,7 +1582,7 @@ def render_national(councils, schools, metadata, dsg=None):
         school_link(i), council_link(i["council"]), reserve_cell(i), pct(-(i["status"]["reserve_share"] or 0))])
     body += "<h2>Heading for deficit soonest</h2><p>Spending more than they receive, with reserves that would run out within about three years at the current rate.</p>" + ranked(
         heading[:TOP_N], ["School", "Council", "Reserve", "Runs out in about"], lambda i: [
-            school_link(i), council_link(i["council"]), reserve_cell(i), f'{max(i["status"]["runway_years"], 0.5):.0f} year(s)'])
+            school_link(i), council_link(i["council"]), reserve_cell(i), health.runway_text(i["status"]["runway_years"]).removeprefix("in about ")])
     if back:
         body += "<h2>Back in the black</h2><p>Schools that were in deficit earlier in the period and now have healthy reserves.</p>" + ranked(
             back[:TOP_N - 4], ["School", "Council", "Reserve now", "% of income"], lambda i: [
