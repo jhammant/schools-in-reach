@@ -222,10 +222,17 @@ def closed(*records):
     return any(r.get("open") is False or any("closed" in str(r.get(k, "")).lower() for k in ("status", "school_status", "establishment_status")) for r in records)
 
 
+# What each section of an admissions file is for, in the words families use (INTAKES in site/js/state.js).
+INTAKES = {"primary": "Reception", "secondary": "Year 7"}
+
+
 def admissions_records(doc):
-    result = {}
-    for key in ("primary", "secondary", "schools"):
-        result.update(doc.get(key) or {})
+    """{urn: [(intake, record), …]}: an all-through school can have a Reception and a Year 7 record."""
+    result = defaultdict(list)
+    for key, intake in INTAKES.items():
+        for urn, rec in (doc.get(key) or {}).items():
+            result[urn].append((intake, rec))
+    result.update({urn: [("", rec)] for urn, rec in (doc.get("schools") or {}).items()})
     return result
 
 
@@ -377,11 +384,41 @@ def latest_distance(rec):
     return f"{year}: " + "; ".join(parts) if parts else ""
 
 
-def admissions_html(rec, council, doc, school):
+def latest_distances(records):
+    """The newest cut-off of each intake: labelled when the school has two, as '2026: 0.30 mi' when it has one."""
+    if len(records) < 2:
+        return [text for _, rec in records if (text := latest_distance(rec))]
+    texts = [(intake, latest_distance(rec)) for intake, rec in records]
+    return [f"{intake} {text}" if text else f"{intake}: not published" for intake, text in texts] if any(text for _, text in texts) else []
+
+
+def admissions_history(rec, caption=""):
+    """One intake's published years as a table, with its newest cut-off in a sentence."""
+    if not has_admissions(rec):
+        return "<p>No admissions figures are published for this intake.</p>"
+    rows = []
+    for year, y in sorted(rec["years"].items(), reverse=True):
+        distances = distance_text(y)
+        cells = "".join(f'<span class="distance">{esc(t)}</span>' for t in distances) or "Not published"
+        rows.append([esc(year), cells, esc(fmt(y.get("pan"))), esc(fmt(y.get("applications"))), esc(fmt(y.get("total_offers")))])
+    html = table(["Entry year", "Last distance offered", "Places (PAN)", "Applications", "Offers"], rows, caption, "admissions")
+    year = max(rec["years"])
+    finite = [(g, v) for g, v in year_distances(rec["years"][year]).items() if number(v) and not is_open_band(v)]
+    if len(finite) == 1:
+        group, value = finite[0]
+        band = f" in band {group}" if group != "All" else ""
+        html += f"<p>{esc(f'In {year} the last place offered on distance{band} went to a child living {value:.2f} miles away.')}</p>"
+    elif finite:
+        low, high = min(v for _, v in finite), max(v for _, v in finite)
+        html += f"<p>{esc(f'In {year} the last distances offered ranged from {low:.2f} to {high:.2f} miles across the published bands or admission groups.')}</p>"
+    return html
+
+
+def admissions_html(records, council, doc, school):
     name, nation = council["name"], council["nation"]
     html = "<h2>Admissions</h2>"
-    if not has_admissions(rec):
-        if any(has_admissions(r) for r in admissions_records(doc).values()):
+    if not any(has_admissions(rec) for _, rec in records):
+        if any(has_admissions(rec) for recs in admissions_records(doc).values() for _, rec in recs):
             text = f"Admissions figures for this school aren't loaded yet. {name} has figures for some other schools; a missing record does not establish whether this school had spare places."
         else:
             text = f"{name} council's admissions figures aren't loaded yet."
@@ -389,33 +426,24 @@ def admissions_html(rec, council, doc, school):
         if "independent" in str(school.get("type_group", school.get("type", ""))).lower():
             html += "<p>This is an independent school. It sets its own admissions process, including any assessments, interviews and fees; contact the school directly.</p>"
     else:
-        rows = []
-        for year, y in sorted(rec["years"].items(), reverse=True):
-            distances = distance_text(y)
-            cells = "".join(f'<span class="distance">{esc(t)}</span>' for t in distances) or "Not published"
-            rows.append([esc(year), cells, esc(fmt(y.get("pan"))), esc(fmt(y.get("applications"))), esc(fmt(y.get("total_offers")))])
-        html += table(["Entry year", "Last distance offered", "Places (PAN)", "Applications", "Offers"], rows, "Published admissions history", "admissions")
-        year = max(rec["years"])
-        y = rec["years"][year]
-        finite = [(g, v) for g, v in year_distances(y).items() if number(v) and not is_open_band(v)]
-        if len(finite) == 1:
-            group, value = finite[0]
-            band = f" in band {group}" if group != "All" else ""
-            html += f"<p>{esc(f'In {year} the last place offered on distance{band} went to a child living {value:.2f} miles away.')}</p>"
-        elif finite:
-            low, high = min(v for _, v in finite), max(v for _, v in finite)
-            html += f"<p>{esc(f'In {year} the last distances offered ranged from {low:.2f} to {high:.2f} miles across the published bands or admission groups.')}</p>"
-        if all_offered(y):
+        if len(records) > 1:
+            html += "<p>This school takes children into Reception and into Year 7. Each has its own places and its own cut-off.</p>"
+            html += "".join(f"<h3>{esc(intake)} places</h3>" + admissions_history(rec) for intake, rec in records)
+        else:
+            html += admissions_history(records[0][1], "Published admissions history")
+        latest = [(intake, rec["years"][max(rec["years"])]) for intake, rec in records if rec.get("years")]
+        if any(all_offered(y) for _, y in latest):
             html += "<p>“All offered” means the published group had places for all eligible applicants; its distance is not a cut-off for admission.</p>"
         html += '<p class="note">Distances are in miles (mi), as in the map app. PAN is the published admission number. Bands and admission groups have separate criteria; school-wide places, applications and offers are not counts for each band. Past offers are a guide, not a promise of a place.</p>'
         if doc.get("distance_notes"):
             html += f'<p class="note">{esc(doc["distance_notes"])}</p>'
         # Preserve school-specific exceptions (nodal points, faith or selective queues).
-        notes = y.get("notes") or []
-        if isinstance(notes, str):
-            notes = [notes]
-        if notes:
-            html += '<p class="note">' + esc(" ".join(notes)) + "</p>"
+        for intake, y in latest:
+            notes = y.get("notes") or []
+            if isinstance(notes, str):
+                notes = [notes]
+            if notes:
+                html += '<p class="note">' + esc((f"{intake}: " if len(records) > 1 else "") + " ".join(notes)) + "</p>"
     if nation in ("Scotland", "Wales"):
         html += f"<p>{esc(nation)} uses catchment areas and other admission priorities. A nearby address alone does not establish eligibility; check the council’s catchment boundary and school criteria.</p>"
     elif nation == "Northern Ireland":
@@ -522,7 +550,7 @@ def proximity(a, b):
 
 
 def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=None):
-    s, rec, doc = item["school"], item["admissions"], item["admissions_doc"]
+    s, records, doc = item["school"], item["admissions"], item["admissions_doc"]
     name, path = s["name"], item["path"]
     cpath = council["path"]
     group = phase(s)
@@ -570,15 +598,18 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
         # on Primary results, so a primary or secondary school's form says which list to open.
         start_phase = {"Primary": "primary", "Secondary": "secondary"}.get(phase(s), "")
         phase_field = f'<input type="hidden" name="phase" value="{start_phase}">' if start_phase else ""
+        # A school with figures for both intakes asks which one, rather than opening Year 7 results for a Reception family.
+        buttons = ('<button class="cta" type="submit" name="phase" value="primary">Reception chances</button>'
+                   '<button class="cta" type="submit" name="phase" value="secondary">Year 7 chances</button>') if len(records) > 1 else '<button class="cta" type="submit">Check my chances</button>'
         body += ('<form class="chance-form" action="/" method="get" role="search">'
                  f'{phase_field}'
                  '<label for="chance-postcode">Could you get a place here? Check your chances from your home postcode</label>'
                  '<span class="chance-row"><input id="chance-postcode" name="postcode" inputmode="text" autocomplete="postal-code" autocapitalize="characters" required maxlength="10" placeholder="For example E8 1DY">'
-                 '<button class="cta" type="submit">Check my chances</button></span></form>'
+                 f'{buttons}</span></form>'
                  f'<p class="note">A guide, not a promise. <a href="{esc(route)}">See this school on the map</a></p>')
     else:
         body += f'<p><a class="cta" href="{esc(route)}">See this school on the map</a></p>'
-    body += admissions_html(rec, council, doc, s)
+    body += admissions_html(records, council, doc, s)
     # Ads go only on pages good enough to be indexed; thin noindex pages stay ad-free.
     ads = bool(item["indexable"])
     if ads:
@@ -623,9 +654,9 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
     facts = [f"{shorten(name, 85)} in {council['name']} ({s.get('postcode') or council['nation']})."]
     if events:
         facts.append(admissions_season.summary(season, events))
-    last = latest_distance(rec)
+    last = latest_distances(records)
     if last:
-        facts.append(f"Last offers {last}.")
+        facts.append(f"Last offers{':' if len(records) > 1 else ''} {'; '.join(last)}.")
     elif headline:
         facts.append(f"Ofsted: {headline}.")
     elif number(item["pupils"]):
@@ -639,7 +670,7 @@ def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=N
     name, nation, path = council["name"], council["nation"], council["path"]
     season, events = season or (None, [])
     loaded = sum(i["has_admissions"] for i in items)
-    cutoffs = sum(any(number(v) for y in i["admissions"].get("years", {}).values() for v in year_distances(y).values()) for i in items)
+    cutoffs = sum(any(number(v) for _, rec in i["admissions"] for y in rec.get("years", {}).values() for v in year_distances(y).values()) for i in items)
     body = f'<h1>{esc(name)} school admissions: last distances offered, Ofsted and results</h1><p class="lead">Browse {len(items):,} open schools in {esc(name)}, {esc(nation)}.'
     body += f" Admissions figures are loaded for {loaded:,} schools; distance cut-offs are available for {cutoffs:,}." if loaded else " Admissions cut-off figures are not loaded yet."
     body += "</p>"
@@ -664,7 +695,9 @@ def render_council(council, items, docs, metadata, crosslinks=None, promo_feed=N
         for item in sorted(groups[group], key=lambda i: i["school"]["name"].casefold()):
             cells = [f'<a href="{esc(item["path"])}">{esc(item["school"]["name"])}</a>']
             if nation == "England":
-                cells += [esc(item["ofsted"][0] or "Not loaded"), esc(latest_distance(item["admissions"]) or "Not published")]
+                last = latest_distances(item["admissions"])
+                last_cell = "".join(f'<span class="distance">{esc(text)}</span>' for text in last) if len(last) > 1 else esc("".join(last) or "Not published")
+                cells += [esc(item["ofsted"][0] or "Not loaded"), last_cell]
             cells += [esc(fmt(item["pupils"]))]
             rows.append(cells)
         body += f"<h2>{esc(group)}</h2>" + table(headers, rows, css="schools")
@@ -747,8 +780,8 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
             items = []
             for s in register.get("schools", []):
                 urn = str(s["urn"])
-                rec, ofsted = admissions.get(urn, {}), ofs.get("schools", {}).get(urn, {})
-                if closed(s, rec, ofsted):
+                records, ofsted = admissions.get(urn, []), ofs.get("schools", {}).get(urn, {})
+                if closed(s, *(rec for _, rec in records), ofsted):
                     totals["closed_skipped"] += 1
                     continue
                 if urn in seen:
@@ -763,13 +796,13 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 league_row = results.get(urn, {})
                 result_data, inspection = result_rows(league_row), ofsted_facts(ofsted)
                 has_results = any(present(league_row.get(k)) for k in RESULTS if not k.endswith("cohort"))
-                has_adm = has_admissions(rec)
+                has_adm = any(has_admissions(rec) for _, rec in records)
                 quality = sum((has_adm, bool(inspection[0] or inspection[2]), has_results, number(pupils)))
                 docs = [register] + ([adm] if has_adm else []) + ([ofs] if inspection[0] or inspection[2] else []) + ([league] if result_data else []) + ([detail] if census else []) + ([chars] if characteristic else [])
                 updated = data_date(*docs)
                 season_phase = admissions_season.school_phase(s, phase(s), council["nation"], season)
                 season_events = admissions_season.active(season, today, (season_phase,)) if season_phase else []
-                items.append({"season": (season, season_events), "school": s, "admissions": rec, "admissions_doc": adm, "has_admissions": has_adm, "ofsted": inspection, "ofsted_rec": ofsted, "league_row": league_row, "results": result_data, "pupils": pupils, "pupil_rows": pupil_data, "documents": docs, "date": updated, "indexable": quality >= 2, "path": path})
+                items.append({"season": (season, season_events), "school": s, "admissions": records, "admissions_doc": adm, "has_admissions": has_adm, "ofsted": inspection, "ofsted_rec": ofsted, "league_row": league_row, "results": result_data, "pupils": pupils, "pupil_rows": pupil_data, "documents": docs, "date": updated, "indexable": quality >= 2, "path": path})
             if money_status and council["nation"] == "England":
                 council["money_path"] = f'{BASE_MONEY}/council/{slug(council["name"])}/'
             for item in items:

@@ -84,7 +84,7 @@ async function showSchools() {
       container.append(element("h2", section.phase === "primary" ? "Primary" : "Secondary"));
       const list = element("ul");
       for (const school of section.schools) {
-        const row = formatRow(school, state.laData.get(school._la)?.ofsted?.schools?.[school.urn], admissionsFor(school.urn), slugs, tier);
+        const row = formatRow(school, state.laData.get(school._la)?.ofsted?.schools?.[school.urn], admissionsFor(school.urn, section.phase), slugs, tier);
         const item = element("li");
         const heading = element("div", "", "school-heading");
         const link = element("a", row.name);

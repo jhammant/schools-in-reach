@@ -321,6 +321,7 @@ operator updates the billing subscription and registry status.
 python3 -m unittest discover -s pipeline/seo -p 'test_*.py'
 node site/js/embed-core.test.mjs
 node site/js/embed.integration.test.mjs
+node site/js/state.test.mjs   # Reception and Year 7 figures at all-through schools
 ```
 
 ## The "Your chances" report: demand test

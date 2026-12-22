@@ -1,5 +1,5 @@
 import { $, $$, esc, fmt, humanize } from "./util.js";
-import { state, load, laFile, admissionsFor, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
+import { state, load, laFile, admissionsRecords, perIntake, INTAKES, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
 import { elevenPlusNote } from "./eleven_plus.js";
 import { renderAdmissions, reachPill } from "./admissions.js";
 import { ofstedHeadline } from "./ofsted.js";
@@ -37,7 +37,6 @@ export async function renderSchool(urn, { tab = "overview", onBack } = {}) {
   current = s;
   mapApi.focusSchool(s);
   const meta = GROUP_META[s._class.group];
-  const rec = admissionsFor(s.urn);
   const sub = [meta?.label, s._class.independent ? "Independent" : s.type, s.gender, s.age_low != null ? `ages ${s.age_low}–${s.age_high}` : null].filter(Boolean).join(" · ");
   const ofsted = s._ofsted ? `<span class="pill plain">Ofsted: ${esc(s._ofsted)}</span>` : "";
 
@@ -46,7 +45,7 @@ export async function renderSchool(urn, { tab = "overview", onBack } = {}) {
     <div class="detail-head">
       <h2>${esc(s.name)}</h2>
       <p class="sub">${esc(sub)}</p>
-      <div class="pills">${reachPill(rec, s._dist, s)}${s._dist != null ? `<span class="pill plain">${fmt.mi(s._dist)} from ${esc(state.home?.label || "you")}</span>` : ""}${ofsted}</div>
+      <div class="pills">${perIntake(admissionsRecords(s.urn), (rec) => reachPill(rec, s._dist, s))}${s._dist != null ? `<span class="pill plain">${fmt.mi(s._dist)} from ${esc(state.home?.label || "you")}</span>` : ""}${ofsted}</div>
     </div>
     <div class="actions">
       <button class="btn secondary" data-action="shortlist">${state.shortlist.has(s.urn) ? "★ On shortlist" : "☆ Add to shortlist"}</button>
@@ -95,13 +94,38 @@ async function showTab(s, tab) {
     destinations: () => (detail?.destinations ? sectionHtml("Where pupils go next", detail.destinations, benchmarks?.destinations ? { ...benchmarks.destinations, laCode: s._la, localLabel: laName(s._la) } : null) : `<p class="empty">We don't have leaver-destination figures for this school yet.</p>`),
   };
   if (tab === "admissions") {
-    renderAdmissions(body, s, admissionsFor(s.urn), mapApi, admissions?.sources);
+    const records = admissionsRecords(s.urn);
+    if (records.length > 1) renderIntakes(body, s, records, admissions?.sources);
+    else renderAdmissions(body, s, records[0], mapApi, admissions?.sources);
     // "How do I even apply for this one?" belongs above the figures, not below them.
     const cross = crossCouncilNote(s);
     if (cross) body.insertAdjacentHTML("afterbegin", cross);
     return;
   }
   body.innerHTML = renderers[tab]();
+}
+
+/**
+ * An all-through school's Reception and Year 7 figures, one under the other. The map has room for one
+ * intake's rings at a time: it starts on the first and follows whichever the family is looking through.
+ */
+function renderIntakes(body, s, records, sources) {
+  body.innerHTML = `
+    <p class="note">This school takes children into Reception and into Year 7. Each has its own places and its own cut-off.</p>
+    <div class="chips" style="align-items:center"><span class="small muted">Show on the map</span>${records.map((r) => `<button class="chip" data-map-intake="${r.phase}">${INTAKES[r.phase]}</button>`).join("")}</div>
+    ${records.map((r) => `<section aria-label="${INTAKES[r.phase]} places"><h2 style="font-size:16px;margin:22px 0 8px">${INTAKES[r.phase]} places</h2><div data-intake="${r.phase}"></div></section>`).join("")}`;
+  const drawings = {};
+  const showOnMap = (phase) => {
+    $$("[data-map-intake]", body).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mapIntake === phase)));
+    drawings[phase]();
+  };
+  records.forEach((rec) => {
+    const draw = (fn) => { drawings[rec.phase] = fn; showOnMap(rec.phase); };
+    const intakeMap = { showRings: (...args) => draw(() => mapApi.showRings(...args)), clearRings: () => draw(mapApi.clearRings) };
+    renderAdmissions($(`[data-intake="${rec.phase}"]`, body), s, rec, intakeMap, sources);
+  });
+  $$("[data-map-intake]", body).forEach((b) => b.addEventListener("click", () => showOnMap(b.dataset.mapIntake)));
+  showOnMap(records[0].phase);
 }
 
 /* ---------- benchmarks ---------- */

@@ -1,5 +1,5 @@
 import { $, $$, esc, fmt } from "./util.js";
-import { state, admissionsFor, GROUP_META, toggleShortlist, ensureLas, laName } from "./state.js";
+import { state, admissionsRecords, perIntake, GROUP_META, toggleShortlist, ensureLas, laName } from "./state.js";
 import { reachPill } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
 
@@ -19,7 +19,7 @@ export function renderShortlist(onSelect) {
     ["Council", (s) => esc(laName(s._la))],
     ["Type", (s) => esc(s._class.independent ? "Independent" : s.type_group)],
     ["Distance", (s) => (s._dist != null ? fmt.mi(s._dist) : "–")],
-    ["Your chances", (s) => reachPill(admissionsFor(s.urn), s._dist, s) || "–"],
+    ["Your chances", (s) => perIntake(admissionsRecords(s.urn), (rec) => reachPill(rec, s._dist, s)) || "–"],
     ["Ofsted", (s) => esc(s._ofsted || "–")],
     ["Pupils", (s) => fmt.num(s.pupils)],
     ["Gender", (s) => esc(s.gender || "–")],

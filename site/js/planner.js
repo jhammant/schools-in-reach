@@ -1,5 +1,5 @@
 import { $, $$, esc, fmt, store } from "./util.js";
-import { state, on, emit, admissionsFor, ensureLas, laName } from "./state.js";
+import { state, on, emit, admissionsFor, admissionsRecords, perIntake, INTAKES, ensureLas, laName } from "./state.js";
 import { chanceModel, chanceAt, distances, allOffered, groupsOf, RECENCY, latestYear } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
@@ -219,20 +219,33 @@ export const planFull = () => plan.length >= MAX_PLAN;
 /* Chances with the what-if scenarios applied                          */
 /* ================================================================== */
 
-function modelFor(school) {
-  const rec = admissionsFor(school.urn);
-  if (!rec) return { rec: null, model: null };
-  let model = modelForBand(rec, whatIf.band);
-  model = scaleModelForDemand(model, (whatIf.demand || 0) / 100);
-  return { rec, model };
+function modelFor(rec) {
+  return rec ? scaleModelForDemand(modelForBand(rec, whatIf.band), (whatIf.demand || 0) / 100) : null;
 }
 
-/** Offer-day chance for one school with every scenario applied (sibling beats distance). */
-function chanceFor(school) {
-  if (whatIf.siblings[school.urn]) return { chance: SIBLING_CHANCE, sibling: true, rec: admissionsFor(school.urn), model: null };
-  const { rec, model } = modelFor(school);
+/** Offer-day chance for one school and one of its records, with every scenario applied (sibling beats distance). */
+function chanceFor(school, rec) {
+  if (whatIf.siblings[school.urn]) return { chance: SIBLING_CHANCE, sibling: true, model: null };
+  const model = modelFor(rec);
   const chance = model?.kind === "distance" && school._dist != null ? chanceAt(model, school._dist) : null;
-  return { chance, sibling: false, rec, model };
+  return { chance, sibling: false, model };
+}
+
+/** A school's chance as HTML: once for most, once per intake for a school with Reception and Year 7 figures. */
+function chanceHtml(school, html) {
+  const records = whatIf.siblings[school.urn] ? [] : admissionsRecords(school.urn);
+  return records.length ? perIntake(records, (rec) => html(chanceFor(school, rec))) : html(chanceFor(school, null));
+}
+
+/**
+ * Which intakes to work out offer day for. Usually one unnamed set of odds. If a school in the plan has both
+ * Reception and Year 7 figures, the plan's other schools say which application this is; if they don't, both.
+ */
+export function planIntakes(schools) {
+  const hasBoth = (s) => admissionsRecords(s.urn).length > 1;
+  if (!schools.some(hasBoth)) return [undefined];
+  const named = new Set(schools.filter((s) => !hasBoth(s)).map((s) => s._class.group).filter((g) => INTAKES[g]));
+  return named.size === 1 ? [...named] : Object.keys(INTAKES);
 }
 
 function latestCutoffText(rec) {
@@ -278,17 +291,19 @@ function compareHtml(loaded) {
       <tr><th>Distance</th>${loaded.map((s) => `<td>${s._dist != null ? fmt.mi(s._dist) : "–"}</td>`).join("")}</tr>
       <tr><th>Ofsted</th>${loaded.map((s) => `<td>${esc(s._ofsted || "–")}</td>`).join("")}</tr>
       <tr><th>Estimated chance</th>${loaded.map((s) => {
-        const { chance, sibling, model } = chanceFor(s);
-        const caveat = model?.kind === "rule" ? ` <span class="pill" style="--dot: var(--neutral)" title="${esc(model.rule.note)}">${esc(model.rule.pill)}</span>` : "";
-        return `<td>${chancePill(chance, sibling)}${caveat}</td>`;
+        const cell = ({ chance, sibling, model }) => {
+          const caveat = model?.kind === "rule" ? ` <span class="pill" style="--dot: var(--neutral)" title="${esc(model.rule.note)}">${esc(model.rule.pill)}</span>` : "";
+          return `${chancePill(chance, sibling)}${caveat}`;
+        };
+        return `<td>${chanceHtml(s, cell)}</td>`;
       }).join("")}</tr>
-      <tr><th>Latest cut-off</th>${loaded.map((s) => `<td>${latestCutoffText(admissionsFor(s.urn))}</td>`).join("")}</tr>
+      <tr><th>Latest cut-off</th>${loaded.map((s) => `<td>${perIntake(admissionsRecords(s.urn), latestCutoffText) || "–"}</td>`).join("")}</tr>
     </tbody>
   </table></div>`;
 }
 
-function outcomeHtml(loaded) {
-  const outcomes = loaded.map((s) => chanceFor(s).chance);
+function outcomeHtml(loaded, intake) {
+  const outcomes = loaded.map((s) => chanceFor(s, admissionsFor(s.urn, intake)).chance);
   const { probs, none } = combineOutcomes(outcomes);
   const segments = loaded.map((s, i) => ({ label: `your ${ordinal(i)} choice, ${s.name}`, p: probs[i], school: true })).concat([{ label: "none of these", p: none, school: false }]);
   const pctSum = segments.reduce((a, seg) => a + seg.p * 100, 0);
@@ -308,11 +323,11 @@ function outcomeHtml(loaded) {
   return { html, pctSum, probs, none, bestIdx, noneMostLikely };
 }
 
-function waitingHtml(loaded, bestIdx, noneMostLikely) {
+function waitingHtml(loaded, bestIdx, noneMostLikely, intake) {
   const freeingMean = FREEING_MEANS[whatIf.freeing] ?? 3;
   const upto = noneMostLikely ? loaded.length : bestIdx;
   const rows = loaded.slice(0, upto).map((s) => {
-    const rec = admissionsFor(s.urn);
+    const rec = admissionsFor(s.urn, intake);
     if (!rec) return null;
     const yr = latestYear(rec);
     const pan = yr ? rec.years[yr]?.pan : null;
@@ -332,12 +347,14 @@ function waitingHtml(loaded, bestIdx, noneMostLikely) {
 /** Re-render only the scenario-dependent sections (so the demand slider survives its own input event). */
 function renderDynamic() {
   const loaded = planSchools();
-  const out = outcomeHtml(loaded);
-  $("#plan-outcome", planView).innerHTML = out.html;
-  $("#plan-outcome", planView).setAttribute("data-pct-sum", out.pctSum.toFixed(1));
+  const outs = planIntakes(loaded).map((intake) => ({ intake, ...outcomeHtml(loaded, intake) }));
+  const titled = (intake, html) => (intake && html ? `<h4 class="tl-phase">If you're applying for ${INTAKES[intake]}</h4>${html}` : html);
+  $("#plan-outcome", planView).innerHTML = outs.map((o) => titled(o.intake, o.html)).join("");
+  $("#plan-outcome", planView).setAttribute("data-pct-sum", outs[0].pctSum.toFixed(1));
   $("#plan-compare-wrap", planView).innerHTML = loaded.length ? compareHtml(loaded) : "";
-  $("#plan-waiting-wrap", planView).innerHTML = waitingHtml(loaded, out.bestIdx, out.noneMostLikely);
-  const likelyNote = loaded.length && !out.noneMostLikely ? { offer: `Most likely: your ${ordinal(out.bestIdx)} choice, ${loaded[out.bestIdx].name}.` } : {};
+  $("#plan-waiting-wrap", planView).innerHTML = outs.map((o) => titled(o.intake, waitingHtml(loaded, o.bestIdx, o.noneMostLikely, o.intake))).join("");
+  const likely = loaded.length ? outs.filter((o) => !o.noneMostLikely) : [];
+  const likelyNote = likely.length ? { offer: likely.map((o) => `Most likely${o.intake ? ` for ${INTAKES[o.intake]}` : ""}: your ${ordinal(o.bestIdx)} choice, ${loaded[o.bestIdx].name}.`).join(" ") } : {};
   renderTimeline($("#plan-timeline", planView), { today: new Date(), planNote: likelyNote });
   $$("[data-select]", planView).forEach((b) => b.addEventListener("click", () => selectSchoolFn?.(Number(b.dataset.select))));
 }
@@ -358,12 +375,12 @@ function renderPlan() {
     ? `<ol id="plan-list" class="plan-list">
         ${schools.map((s, i) => {
           if (!s) return `<li class="plan-row"><span class="rank">${i + 1}</span><span class="muted">Loading…</span></li>`;
-          const { chance, sibling } = chanceFor(s);
+          const sibling = Boolean(whatIf.siblings[s.urn]);
           return `<li class="plan-row" data-urn="${s.urn}">
             <span class="rank">${i + 1}</span>
             <div class="plan-main">
               <button class="plan-name" data-select="${s.urn}">${esc(s.name)}</button>
-              <span class="plan-meta">${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""} ${chancePill(chance, sibling)}</span>
+              <span class="plan-meta">${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""} ${chanceHtml(s, (c) => chancePill(c.chance, c.sibling))}</span>
               <label class="plan-sib"><input type="checkbox" class="plan-sibling" data-urn="${s.urn}" ${sibling ? "checked" : ""}> sibling at this school</label>
             </div>
             <div class="plan-tools">

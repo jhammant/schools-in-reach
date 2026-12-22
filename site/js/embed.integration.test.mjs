@@ -62,14 +62,15 @@ test("only matching source and origin can resize", () => {
   assert.equal(frame.style.height, "350px");
 });
 
-const schools = Array.from({ length: 14 }, (_, i) => ({ urn: 100001 + i, name: i === 0 ? '<script>school</script>' : `School ${i}`, phase: i % 2 ? "Primary" : "Secondary", lat: 51.55 + i * 0.001, lon: -0.06 }));
+const schools = Array.from({ length: 14 }, (_, i) => ({ urn: 100001 + i, name: i === 0 ? '<script>school</script>' : `School ${i}`, phase: i === 2 ? "All-through" : i % 2 ? "Primary" : "Secondary", lat: 51.55 + i * 0.001, lon: -0.06 }));
+const cutoffs = (phase, allThrough) => Object.fromEntries(schools.filter((s) => [phase, "All-through"].includes(s.phase)).map((s) => [s.urn, { years: { 2026: { max_distance: s.phase === phase ? 0.8 : allThrough } } }]));
 const fixtures = {
   "/agents.json": [{ id: "demo", status: "active", domains: ["listing.example"] }],
   "/embed/slugs/999.json": Object.fromEntries(schools.map((s) => [s.urn, `school-${s.urn}`])),
   "/data/england/las.json": { las: [{ la_code: "999", bbox: [-0.1, 51.5, 0, 51.6], centroid: [51.55, -0.06] }] },
   "/data/la/999/schools.json": { schools },
   "/data/la/999/ofsted.json": { schools: Object.fromEntries(schools.map((s) => [s.urn, { latest: { kind: "graded", date: "2025-01-01", overall_effectiveness: "Good" } }])) },
-  "/data/la/999/admissions.json": { primary: Object.fromEntries(schools.map((s) => [s.urn, { years: { 2026: { max_distance: 0.8 } } }])) },
+  "/data/la/999/admissions.json": { primary: cutoffs("Primary", 0.1), secondary: cutoffs("Secondary", 0.8) },
 };
 const requests = [];
 let mode = "ok", elements, messages, finished;
@@ -116,6 +117,12 @@ test("rows create safe text, generated links and visible dated inspections", () 
   assert.equal(row.children[0].children[0].href, "/school/100001-school-100001/");
   assert.equal(row.children[0].children[0].children.length, 0);
   assert.match(row.children[1].textContent, /Good · Jan 2025/);
+});
+test("an all-through school shows its Reception cut-off under Primary and its Year 7 one under Secondary", () => {
+  const lines = rows().filter((r) => r.children[0].children[0].textContent === "School 2").map((r) => r.children[2].textContent);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /in 0 of 1 published years/);
+  assert.match(lines[1], /in 1 of 1 published years/);
 });
 test("widget sends content height and campaign credit", () => {
   assert.equal(messages.at(-1).type, "sir:height");
