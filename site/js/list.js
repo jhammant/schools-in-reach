@@ -1,5 +1,5 @@
 import { $, esc, fmt, cssVar } from "./util.js";
-import { state, emit, matchesPhase, GROUP_META, admissionsFor, hasAdmissionsData, laName, isSelectiveSchool } from "./state.js";
+import { state, emit, matchesPhase, GROUP_META, admissionsRecords, perIntake, hasAdmissionsData, laName, isSelectiveSchool } from "./state.js";
 import { reachPill, reachStatus } from "./admissions.js";
 import { highlightCatchment, setCatchmentPhase } from "./catchments.js";
 import { filterMarkers, getMap } from "./map.js";
@@ -41,6 +41,13 @@ export function initList(onSelect) {
   });
 }
 
+/** Whether a state school's places have been reaching the family's home, for the chosen phase's intake (or any, with none chosen). */
+export function inReach(s, phase) {
+  const found = admissionsRecords(s.urn, phase).map((rec) => reachStatus(rec, s._dist)).filter(Boolean);
+  // No published cut-off for a state primary/secondary means it wasn't oversubscribed.
+  return found.length ? found.some((r) => ["in", "some", "spare"].includes(r.status)) : ["primary", "secondary", "allthrough"].includes(s._class.group);
+}
+
 function visible(s) {
   if (s._class.college && filters.phase !== "post16") return false;
   if (filters.text && !s.name.toLowerCase().includes(filters.text.toLowerCase())) return false;
@@ -56,11 +63,7 @@ function visible(s) {
   if (filters.reach && state.home) {
     if (s._class.independent) return false;
     if (!hasAdmissionsData(s)) return false;
-    const rec = admissionsFor(s.urn);
-    const r = rec ? reachStatus(rec, s._dist) : null;
-    // No published cut-off for a state primary/secondary means it wasn't oversubscribed.
-    const likely = r ? ["in", "some", "spare"].includes(r.status) : ["primary", "secondary", "allthrough"].includes(s._class.group);
-    if (!likely) return false;
+    if (!inReach(s, filters.phase)) return false;
   }
   return true;
 }
@@ -101,14 +104,14 @@ export function renderList(onSelect) {
           const ofsted = s._ofsted ? `<span class="pill plain">Ofsted: ${esc(s._ofsted)}</span>` : "";
           const faith = s.religious_character && !/does not apply|none|not applicable/i.test(s.religious_character) ? `<span class="pill plain">${esc(s.religious_character)}</span>` : "";
           const selective = isSelectiveSchool(s) ? `<span class="pill plain" title="Places depend on an entrance test, usually taken in September of Year 6">Grammar · entrance test</span>` : "";
-          const rec = admissionsFor(s.urn);
+          const chances = perIntake(s, (rec) => reachPill(rec, s._dist, s), filters.phase);
           return `
             <li class="school-item" data-urn="${s.urn}" tabindex="0">
               <span class="dot ${s._class.independent ? "independent" : ""}" style="background:${color};--dot:${color}"></span>
               <div>
                 <h3>${esc(s.name)}</h3>
                 <div class="meta">${esc(bits.join(" · "))}</div>
-                <div class="pills">${reachPill(rec, s._dist, s)}${selective}${ofsted}${faith}</div>
+                <div class="pills">${chances}${selective}${ofsted}${faith}</div>
               </div>
               <div class="dist">${state.home && s._dist != null ? fmt.mi(s._dist) : ""}</div>
             </li>`;

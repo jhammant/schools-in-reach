@@ -34,12 +34,24 @@ function element(tag, text, className) {
   return node;
 }
 
+// One failed fetch (a deploy in progress, a network blip) must not cost a paying agent their widget.
+async function loadRegistry() {
+  try {
+    return await getJSON("/agents.json");
+  } catch {
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    return getJSON("/agents.json");
+  }
+}
+
 async function showSchools() {
   try {
-    const agents = await getJSON("/agents.json").catch(() => []);
+    const agents = await loadRegistry().catch(() => null);
     const host = parentHostname(document.referrer, location.ancestorOrigins?.[0]);
     const tier = accessTier(agents, agent, host);
-    document.querySelector("#preview").hidden = tier === "full";
+    // Without the registry a named agent may be a paying one: show the shorter list, never the sales link.
+    const advert = tier === "preview" && (agents !== null || agent === "preview");
+    document.querySelector("#preview").hidden = !advert;
     root.dataset.tier = tier;
     const pc = postcodeValue(params.get("postcode"));
     if (!pc) {
@@ -78,13 +90,13 @@ async function showSchools() {
       if (enough && furthest <= radius) break;
     }
     const count = sections.reduce((n, section) => n + section.schools.length, 0);
-    status.textContent = count ? `Nearest schools to ${home.postcode || pc}${tier === "preview" ? " · Preview" : ""}` : "We don't have nearby school data for this postcode yet. Please try again later.";
+    status.textContent = count ? `Nearest schools to ${home.postcode || pc}${advert ? " · Preview" : ""}` : "We don't have nearby school data for this postcode yet. Please try again later.";
     for (const section of sections) {
       const container = element("section");
       container.append(element("h2", section.phase === "primary" ? "Primary" : "Secondary"));
       const list = element("ul");
       for (const school of section.schools) {
-        const row = formatRow(school, state.laData.get(school._la)?.ofsted?.schools?.[school.urn], admissionsFor(school.urn), slugs, tier);
+        const row = formatRow(school, state.laData.get(school._la)?.ofsted?.schools?.[school.urn], admissionsFor(school.urn, section.phase), slugs, tier);
         const item = element("li");
         const heading = element("div", "", "school-heading");
         const link = element("a", row.name);

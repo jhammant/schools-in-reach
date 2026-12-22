@@ -95,7 +95,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
   }
 
   function chanceFor(s) {
-    const rec = admissionsFor(s.urn);
+    const rec = admissionsFor(s.urn, phase());
     const model = rec && chanceModel(rec);
     return model?.kind === "distance" && s._dist != null ? chanceAt(model, s._dist) : null;
   }
@@ -213,7 +213,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
 
   function stepFiveHtml() {
     const cands = phaseSchools();
-    const models = cands.map((s) => chanceModel(admissionsFor(s.urn))).filter(Boolean);
+    const models = cands.map((s) => chanceModel(admissionsFor(s.urn, phase()))).filter(Boolean);
     const hasSelective = models.some((m) => m.kind === "rule" && m.rule === RULE_CAVEATS.selective) || phaseSchools().some(isSelectiveSchool);
     const hasCatchment = models.some((m) => m.kind === "rule" && (m.rule === RULE_CAVEATS.catchment_then_distance || m.rule === RULE_CAVEATS.nodal_point));
     const hasFaith = cands.some(isFaithSchool);
