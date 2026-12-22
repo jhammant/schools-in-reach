@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import os
 import signal
 import socket
 import ssl
@@ -877,6 +878,30 @@ class MainTest(NoNetworkTest):
         self.assertEqual(rebuilt, first)
         self.assertEqual(sorted(json.loads(line)["urn"] for line in lines), ["100001", "100005", "130932"])
         self.assertEqual({json.loads(line)["pass"] for line in lines}, {"main"})
+
+    def test_write_outputs_leaves_a_file_alone_when_only_the_time_would_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Arrange: outputs written a day ago
+            out = Path(tmp) / "pta_crawl.json"
+            files = [out, pta_crawl.review_path(out), pta_crawl.state_path(out)]
+            hit = {"charity_number": 1103834, "source_url": "u", "evidence": "e"}
+            latest = {"130932": {"urn": "130932", "outcome": "hit", "hits": [hit]},
+                      "100001": {"urn": "100001", "outcome": "no_pta", "hits": []}}
+            pta_crawl.write_outputs(out, latest)
+            for path in files:
+                path.write_text(json.dumps(dict(self.read(path), generated="yesterday"), indent=1), encoding="utf-8")
+                os.utime(path, (1_000_000_000, 1_000_000_000))
+            before = [(path.read_bytes(), path.stat().st_mtime) for path in files]
+            # Act
+            pta_crawl.write_outputs(out, latest)
+            same = [(path.read_bytes(), path.stat().st_mtime) for path in files]
+            pta_crawl.write_outputs(out, dict(latest, **{"100005": {"urn": "100005", "outcome": "hit", "hits": [hit]}}))
+            data, review, state = map(self.read, files)
+        # Assert: untouched, then only the files whose content changed are written
+        self.assertEqual(same, before)
+        self.assertEqual(sorted(data["schools"]), ["100005", "130932"])
+        self.assertNotEqual(data["generated"], "yesterday")
+        self.assertEqual((review["generated"], state["generated"]), ("yesterday", "yesterday"))
 
     def test_never_fetched_websites_are_skipped_for_good(self):
         with tempfile.TemporaryDirectory() as tmp:
