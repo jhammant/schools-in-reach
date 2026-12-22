@@ -168,8 +168,9 @@ catchments and national admissions systems, and retain individual result years.
 
 The generator reads `site/data/` without changing it. It validates and renders into
 a temporary tree before replacing its generated directories, removing obsolete
-URLs on rebuild. Dates in sitemaps come from dataset timestamps, not the build
-clock. Run it again whenever data changes. Optional missing datasets are allowed;
+URLs on rebuild. Dates in sitemaps come from dataset timestamps, or from the day the
+page's admissions-season wording last changed if that is later (see below), not from the
+day of the build. Run it again whenever data changes. Optional missing datasets are allowed;
 a missing council register or malformed input fails the build. A school page above
 26,000 bytes also fails rather than silently growing beyond the size budget.
 
@@ -246,6 +247,13 @@ The pages are static, so the wording changes only when they are rebuilt: rebuild
 on 16 January, 2 March and 17 April 2027 to move to the next date. For the following intake,
 replace the file's dates with newly checked ones and their sources; never roll them forward
 by arithmetic. Without the file, pages carry no season wording.
+
+While a page carries the wording, its sitemap `lastmod` is the later of its data date and the
+day that wording last changed: the day an event started showing, or the day after one ended,
+and never before the file's `in_pages_from` (the day the wording first went live). The home,
+apply and primary pages follow the same rule. Set `in_pages_from` when you replace the dates.
+Pages without the wording keep their data date, and the “Data updated” line in page footers is
+always the data's own date.
 
 The hand-written pages (`index.html`, `primary.html`, `apply.html`) carry the wording for both
 sides of the Reception deadline, and `site/js/deadlines.js` shows the right one from the

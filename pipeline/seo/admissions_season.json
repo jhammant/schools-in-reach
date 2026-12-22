@@ -1,8 +1,9 @@
 {
-  "about": "England's national admissions dates for the September 2027 intake, read by pipeline/seo/admissions_season.py to put the season's dates into school and council page titles and descriptions. Each event shows from its 'from' date until its 'date' (inclusive), and never after. Every date was checked on 'checked' against the quoted sources. England only: Scotland, Wales and Northern Ireland run different processes (GOV.UK: 'The process is different if you live in Scotland, in Wales or in Northern Ireland.'). For the next intake, add a new file's worth of dates with fresh sources; never roll these forward by arithmetic.",
+  "about": "England's national admissions dates for the September 2027 intake, read by pipeline/seo/admissions_season.py to put the season's dates into school and council page titles and descriptions. Each event shows from its 'from' date until its 'date' (inclusive), and never after. 'in_pages_from' is the day this file's wording first went on the pages; the sitemap gives no page an earlier wording change than that. Every date was checked on 'checked' against the quoted sources. England only: Scotland, Wales and Northern Ireland run different processes (GOV.UK: 'The process is different if you live in Scotland, in Wales or in Northern Ireland.'). For the next intake, add a new file's worth of dates with fresh sources; never roll these forward by arithmetic.",
   "nation": "England",
   "entry_year": 2027,
   "checked": "2026-12-10",
+  "in_pages_from": "2026-12-10",
   "general_rule": {
     "text": "If either date falls on a weekend or a bank holiday, offers are sent the next working day.",
     "source": "https://www.gov.uk/schools-admissions/how-to-apply"

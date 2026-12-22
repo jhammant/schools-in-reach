@@ -812,7 +812,9 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 updated = data_date(*docs)
                 season_phase = admissions_season.school_phase(s, phase(s), council["nation"], season)
                 season_events = admissions_season.active(season, today, (season_phase,)) if season_phase else []
-                items.append({"season": (season, season_events), "school": s, "admissions": records, "admissions_doc": adm, "has_admissions": has_adm, "ofsted": inspection, "ofsted_rec": ofsted, "league_row": league_row, "results": result_data, "pupils": pupils, "pupil_rows": pupil_data, "documents": docs, "date": updated, "indexable": quality >= 2, "path": path})
+                # The footer keeps the data's date; the sitemap also counts a change of season wording.
+                lastmod = max(updated, admissions_season.wording_date(season, today, (season_phase,)))
+                items.append({"season": (season, season_events), "school": s, "admissions": records, "admissions_doc": adm, "has_admissions": has_adm, "ofsted": inspection, "ofsted_rec": ofsted, "league_row": league_row, "results": result_data, "pupils": pupils, "pupil_rows": pupil_data, "documents": docs, "date": updated, "lastmod": lastmod, "indexable": quality >= 2, "path": path})
             if money_status and council["nation"] == "England":
                 council["money_path"] = f'{BASE_MONEY}/council/{slug(council["name"])}/'
             for item in items:
@@ -830,7 +832,7 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 nations[council["nation"]]["schools"] += 1
                 nations[council["nation"]][status] += 1
                 if item["indexable"]:
-                    school_urls.append((item["path"], item["date"]))
+                    school_urls.append((item["path"], item["lastmod"]))
             docs = [register, adm, ofs, league, chars]
             updated = max([data_date(*docs)] + [i["date"] for i in items])
             dates.append(updated)
@@ -838,7 +840,7 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
             target.parent.mkdir(parents=True, exist_ok=True)
             council_events = admissions_season.active(season, today) if season and council["nation"] == season["nation"] else []
             target.write_text(render_council(council, items, docs, metadata, crosslinks, promo_feed, (season, council_events)), encoding="utf-8")
-            page_urls.append((council["path"], updated))
+            page_urls.append((council["path"], max(updated, admissions_season.wording_date(season, today)) if council_events else updated))
         latest = max(dates + [data_date(*indices)])
         body = '<h1>Browse schools by council</h1><p>Find schools across England, Scotland, Wales and Northern Ireland. Council pages explain which admissions and inspection data is available locally.</p>'
         for nation in NATIONS:
@@ -847,9 +849,11 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
                 body += f'<h2>{nation}</h2><ul class="nearby">' + "".join(f'<li><a href="{esc(c["path"])}">{esc(c["name"])}</a></li>' for c in members) + "</ul>"
         body += sources_footer(indices, latest)
         (stage / "council/index.html").write_text(document("UK schools by council | Schools in Reach", "Browse UK schools by council: school admissions, catchments, available Ofsted reports, results and pupil numbers in England, Scotland, Wales and Northern Ireland.", "/council/", body, [("Home", "/"), ("Councils", "/council/")], metadata), encoding="utf-8")
-        page_urls += [(p, latest) for p in ("/", "/about.html", "/apply.html", "/primary.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
+        # The hand-written pages that name the season's dates, with the phases each one covers.
+        season_pages = {"/": ("Primary", "Secondary"), "/apply.html": ("Primary", "Secondary"), "/primary.html": ("Primary",)}
+        page_urls += [(p, max(latest, admissions_season.wording_date(season, today, season_pages.get(p, ())))) for p in ("/", "/about.html", "/apply.html", "/primary.html", "/faq.html", "/compare-catchment-checkers.html", "/privacy.html", "/council/", "/agents/")]
         write_sitemap(stage / "sitemaps/pages.xml", page_urls)
-        maps = [("/sitemaps/pages.xml", latest)]
+        maps = [("/sitemaps/pages.xml", max(d for _, d in page_urls))]
         for start in range(0, len(school_urls), sitemap_limit):
             chunk = school_urls[start:start + sitemap_limit]
             path = f"/sitemaps/schools-{start // sitemap_limit + 1}.xml"
