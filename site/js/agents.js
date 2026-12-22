@@ -49,13 +49,14 @@ copy.addEventListener("click", async () => {
   } catch { status.textContent = "Select the code above and copy it manually."; }
 });
 
-// A postcode passed to /agents/?postcode=… (see page-analytics.js) re-points the live demo.
+// The form and personalised links use the same demo. The postcode stays out of analytics
+// and the parent page URL; only the existing widget receives it to look up schools.
 function personaliseDemo(raw) {
   const compact = String(raw || "").toUpperCase().replace(/\s+/g, "");
-  if (!/^[A-Z]{1,2}[0-9][A-Z0-9]?[0-9][A-Z]{2}$/.test(compact)) return;
+  if (!/^[A-Z]{1,2}[0-9][A-Z0-9]?[0-9][A-Z]{2}$/.test(compact)) return false;
   const postcode = `${compact.slice(0, -3)} ${compact.slice(-3)}`;
   const demo = document.querySelector(".demo[data-schools-in-reach]");
-  if (!demo) return;
+  if (!demo) return false;
   demo.dataset.postcode = postcode;
   const frame = demo.querySelector("iframe");
   if (frame) {
@@ -65,6 +66,26 @@ function personaliseDemo(raw) {
   }
   document.querySelector("#demo-heading").textContent = `Here it is for ${postcode}`;
   document.querySelector("#demo-postcode").textContent = postcode;
+  if (demoInput) demoInput.value = postcode;
   track("agents_demo_personalised");
+  return true;
+}
+const demoForm = document.querySelector("#demo-postcode-form");
+const demoInput = document.querySelector("#demo-postcode-input");
+const demoError = document.querySelector("#demo-postcode-error");
+if (demoForm && demoInput && demoError) {
+  demoForm.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!personaliseDemo(demoInput.value)) {
+      demoError.textContent = "Enter a full UK postcode, for example E8 1DY.";
+      demoInput.setAttribute("aria-invalid", "true");
+      demoInput.focus();
+      return;
+    }
+    demoError.textContent = "";
+    demoInput.removeAttribute("aria-invalid");
+  });
+  // Keep the existing demo usable without JavaScript; reveal only after submit is handled.
+  demoForm.hidden = false;
 }
 personaliseDemo(window.sirDemoPostcode);
