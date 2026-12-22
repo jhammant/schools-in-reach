@@ -18,6 +18,10 @@ server {
 
   location ~* \.geojson$ { default_type application/geo+json; add_header Cache-Control "public, max-age=3600"; }
   location /data/ { add_header Cache-Control "public, max-age=3600"; }
+  # The widget's customer list and school links: browsers must check for a newer copy every time,
+  # or a newly activated agent keeps seeing the preview.
+  location = /agents.json { add_header Cache-Control "no-cache"; try_files $uri =404; }
+  location /embed/slugs/ { add_header Cache-Control "no-cache"; try_files $uri $uri/ =404; }
   location ~* \.(js|css)$ { add_header Cache-Control "public, max-age=300"; }
   location ~* \.xml$ { add_header Cache-Control "public, max-age=3600"; }
   location = /health { default_type text/plain; }

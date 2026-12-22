@@ -306,11 +306,14 @@ Use each property's postcode; optionally set `data-phase="primary"` or
 `data-phase="secondary"` (default: both). Active/trial IDs on approved referring
 hosts get up to five schools per phase, with admissions lines where available.
 Other visitors get three schools total, Ofsted information and a trial link.
-Absent referrers fail to preview. This is a client-side presentation gate over
+Absent referrers fail to preview. If `agents.json` can't be fetched, the widget tries
+once more; if that fails too, a snippet with an agent ID shows the three schools without
+the trial link. Browsers check for a newer `agents.json` on every load, so a branch
+switches on as soon as the deploy is live. This is a client-side presentation gate over
 public data, not authentication or a tamper-proof paywall. School links and the
 Schools in Reach footer credit must remain visible. The iframe requires JavaScript.
 
-The SEO generator also creates ignored `site/embed/slugs.json`, matching the
+The SEO generator also creates ignored `site/embed/slugs/<council>.json` maps, matching the
 actual school URLs without changing `site/data/`. Run it before serving/deploying.
 The widget loads council bundles and shared admissions logic without map libraries.
 It skips analytics: the main initializer captures pageviews, which would include
