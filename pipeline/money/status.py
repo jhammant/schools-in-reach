@@ -56,6 +56,15 @@ def _money(value) -> str:
     return f"{sign}£{value:.0f}"
 
 
+def runway_text(runway: float) -> str:
+    """When a reserve runs out, to follow "runs out": 'within a year' under three quarters of a year,
+    else 'in about N years' with halves rounded up."""
+    if runway < 0.75:
+        return "within a year"
+    years = int(runway + 0.5)
+    return f"in about {years} year{'' if years == 1 else 's'}"
+
+
 def full_years(rows: list[dict]) -> list[dict]:
     """Full-year returns with the figures we need, oldest first, one per year. The page
     builder uses the same list, so the year a page reports is the year that was assessed."""
@@ -155,7 +164,7 @@ def assess(rows: list[dict], basis: str | None = None) -> dict | None:
     elif streak >= 2 and runway is not None and runway <= RUNWAY_YEARS:
         status = "heading_for_deficit"
         reason = (f"Has spent more than it received for {streak} years running; at that rate "
-                  f"its {_money(reserve)} reserve{held} runs out in about {max(runway, 0.5):.0f} year{'s' if runway >= 1.5 else ''}.")
+                  f"its {_money(reserve)} reserve{held} runs out {runway_text(runway)}.")
     elif share < TIGHT_BELOW:
         status = "tight"
         reason = f"Holds {_money(reserve)} in reserve{held}, under 3% of a year's income: little room for surprises."

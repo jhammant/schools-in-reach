@@ -48,6 +48,13 @@
     return sign + "£" + pyFixed(value, 0);
   }
 
+  // status.runway_text
+  function runwayText(runway) {
+    if (runway < 0.75) return "within a year";
+    var years = Math.floor(runway + 0.5);
+    return "in about " + years + " year" + (years === 1 ? "" : "s");
+  }
+
   // Python's sum() for floats (3.12+): Neumaier-compensated. For whole-pound figures every order is exact.
   function pySum(values) {
     var total = 0, c = 0;
@@ -145,7 +152,7 @@
     } else if (streak >= 2 && runway != null && runway <= RUNWAY_YEARS) {
       status = "heading_for_deficit";
       reason = "Has spent more than it received for " + streak + " years running; at that rate " +
-        "its " + money(reserve) + " reserve" + held + " runs out in about " + pyFixed(Math.max(runway, 0.5), 0) + " year" + (runway >= 1.5 ? "s" : "") + ".";
+        "its " + money(reserve) + " reserve" + held + " runs out " + runwayText(runway) + ".";
     } else if (share < TIGHT_BELOW) {
       status = "tight";
       reason = "Holds " + money(reserve) + " in reserve" + held + ", under 3% of a year's income: little room for surprises.";
@@ -458,7 +465,7 @@
       else if (overspends) text.push("Spending would be higher than income in " + overspends + " of the " + years.length + " years, but the reserve would stay above zero.");
       else text.push("Income would cover spending in every year of the forecast.");
       if (end && end.runway_years != null && end.status !== "in_deficit") {
-        text.push("At the average overspend of the last three years, the reserve would last about " + pyFixed(Math.max(end.runway_years, 0.5), 0) + " more year" + (end.runway_years >= 1.5 ? "s" : "") + ".");
+        text.push("At the average overspend of the last three years, the reserve would then run out " + runwayText(end.runway_years) + ".");
       }
     }
     var status = end ? end.status : null;
@@ -592,7 +599,7 @@
 
   var API = {
     ORDER: ORDER, LABELS: LABELS, ICONS: ICONS, TIGHT_BELOW: TIGHT_BELOW, LARGE_FROM: LARGE_FROM, RUNWAY_YEARS: RUNWAY_YEARS,
-    BASE: BASE, pyFixed: pyFixed, money: money, fullYears: fullYears, reserveShare: reserveShare, deficitStreak: deficitStreak,
+    BASE: BASE, pyFixed: pyFixed, money: money, runwayText: runwayText, fullYears: fullYears, reserveShare: reserveShare, deficitStreak: deficitStreak,
     reserveBasis: reserveBasis, reserveOnBasis: reserveOnBasis, heldByTrust: heldByTrust, pooledOwnReserve: pooledOwnReserve,
     charityUrl: charityUrl, sourceOf: sourceOf, HELD_BY_TRUST: HELD_BY_TRUST,
     assess: assess, toNum: toNum, fmtExact: fmtExact, fmtPupils: fmtPupils, nextYearLabel: nextYearLabel, flaggedYears: flaggedYears,

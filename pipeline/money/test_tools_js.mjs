@@ -66,7 +66,7 @@ function strings(value, out = []) {
 test("status parity with status.py for every generated case", { skip: !process.env.MONEY_STATUS_CASES && "MONEY_STATUS_CASES not set" }, () => {
   // Arrange
   const { cases, expected } = JSON.parse(readFileSync(process.env.MONEY_STATUS_CASES, "utf8"));
-  assert.equal(cases.length, 50);
+  assert.equal(cases.length, 52);
   cases.forEach((c, i) => {
     // Act
     const got = keep(T.assess(c.rows, c.basis)), want = expected[i];
@@ -172,6 +172,19 @@ test("money and rounding follow Python's half-to-even formatting", () => {
   assert.equal(T.pyFixed(-0.4, 0), "-0");
 });
 
+test("runway wording is never zero years and rounds halves up", () => {
+  // Arrange
+  const history = [{ year: "2025-26", period_end: "2026-03-31", period_months: 12, total_income: 3e6, in_year_balance: -100_000, revenue_reserve: 120_000, source: "CFR" }];
+  // Act
+  const short = keep(T.budgetCheck(history, [{ income: 3e6, spend: 3.1e6 }], CTX));
+  // Assert
+  assert.equal(short.runway_years, 0.2);
+  assert.match(short.years[0].reason, /its £20k reserve runs out within a year\.$/);
+  assert.match(short.explanation.join(" "), /the reserve would then run out within a year\./);
+  assert.deepEqual([0.2, 0.5, 0.74, 0.75, 1.49, 1.5, 2.5, 3].map(T.runwayText), ["within a year", "within a year", "within a year",
+    "in about 1 year", "in about 1 year", "in about 2 years", "in about 3 years", "in about 3 years"]);
+});
+
 test("prefillFrom reads /data/sx and matches the reference school's file", () => {
   // Arrange
   const sx = makeSx();
@@ -262,6 +275,7 @@ test("budgetCheck gives a status for each year, the runway and a supportive expl
   assert.equal(drawing.years[1].reserve, 100_000);
   assert.equal(drawing.runway_years, 100_000 / ((0 + 150_000 + 150_000) / 3));
   assert.match(drawing.years[1].reason, /runs out in about 1 year\.$/);
+  assert.match(drawing.explanation.join(" "), /the reserve would then run out in about 1 year\./);
   assert.ok(drawing.context.some((c) => c.title === ifs.framings.one_deficit_year.title));
   assert.match(T.budgetCheck([], [], CTX).summary, /Enter the last full year/);
 });
