@@ -257,8 +257,8 @@ export const isFaithSchool = (s) => Boolean(s?.religious_character) && !/does no
 export function matchesPhase(s, wanted) {
   if (!wanted) return true;
   const { group, hasSixth } = s._class;
-  if (wanted === "primary") return group === "primary" || group === "allthrough";
-  if (wanted === "secondary") return group === "secondary" || group === "allthrough";
+  // The register can be behind: a "Secondary" whose council publishes Reception figures takes Reception children too.
+  if (INTAKES[wanted]) return group === wanted || group === "allthrough" || admissionsRecords(s.urn, wanted).length > 0;
   if (wanted === "post16") return group === "post16" || hasSixth;
   return group === wanted;
 }
@@ -284,14 +284,22 @@ export function admissionsRecords(urn, phase) {
  */
 export const admissionsFor = (urn, phase) => admissionsRecords(urn, phase).at(-1) || null;
 
-/** One piece of HTML per record, each labelled with its intake when the school has both. */
-export const perIntake = (records, html) =>
-  records
+/** Whether a school takes children into both Reception and Year 7. */
+export const takesBothIntakes = (s) => Object.keys(INTAKES).every((phase) => matchesPhase(s, phase));
+
+/**
+ * One piece of HTML per admissions record. When the view hasn't chosen a phase and the school takes both
+ * intakes, each says which one it is for, even if we only have figures for one of them.
+ */
+export function perIntake(s, html, phase) {
+  const named = !INTAKES[phase] && takesBothIntakes(s);
+  return admissionsRecords(s.urn, phase)
     .map((rec) => {
       const part = html(rec);
-      return part && records.length > 1 ? `<div><span class="small muted">${INTAKES[rec.phase]}</span> ${part}</div>` : part;
+      return part && named ? `<div><span class="small muted">${INTAKES[rec.phase]}</span> ${part}</div>` : part;
     })
     .join("");
+}
 
 /** Whether we hold any admissions allocation data for a school's council. */
 export const hasAdmissionsData = (s) => Boolean(s && state.laData.get(s._la)?.admissions);

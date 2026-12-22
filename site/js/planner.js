@@ -1,5 +1,5 @@
 import { $, $$, esc, fmt, store } from "./util.js";
-import { state, on, emit, admissionsFor, admissionsRecords, perIntake, INTAKES, ensureLas, laName } from "./state.js";
+import { state, on, emit, admissionsFor, admissionsRecords, perIntake, takesBothIntakes, INTAKES, ensureLas, laName } from "./state.js";
 import { chanceModel, chanceAt, distances, allOffered, groupsOf, RECENCY, latestYear } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
@@ -231,20 +231,20 @@ function chanceFor(school, rec) {
   return { chance, sibling: false, model };
 }
 
-/** A school's chance as HTML: once for most, once per intake for a school with Reception and Year 7 figures. */
+/** A school's chance as HTML: once for most, once per labelled intake for a school that takes Reception and Year 7. */
 function chanceHtml(school, html) {
-  const records = whatIf.siblings[school.urn] ? [] : admissionsRecords(school.urn);
-  return records.length ? perIntake(records, (rec) => html(chanceFor(school, rec))) : html(chanceFor(school, null));
+  const known = whatIf.siblings[school.urn] ? "" : perIntake(school, (rec) => html(chanceFor(school, rec)));
+  return known || html(chanceFor(school, null));
 }
 
 /**
- * Which intakes to work out offer day for. Usually one unnamed set of odds. If a school in the plan has both
- * Reception and Year 7 figures, the plan's other schools say which application this is; if they don't, both.
+ * Which intakes to work out offer day for. Usually one unnamed set of odds. If a school in the plan takes both
+ * Reception and Year 7 and we have figures for either, the plan's other schools say which application this is;
+ * if they don't, both.
  */
 export function planIntakes(schools) {
-  const hasBoth = (s) => admissionsRecords(s.urn).length > 1;
-  if (!schools.some(hasBoth)) return [undefined];
-  const named = new Set(schools.filter((s) => !hasBoth(s)).map((s) => s._class.group).filter((g) => INTAKES[g]));
+  if (!schools.some((s) => takesBothIntakes(s) && admissionsRecords(s.urn).length)) return [undefined];
+  const named = new Set(schools.filter((s) => !takesBothIntakes(s)).map((s) => s._class.group).filter((g) => INTAKES[g]));
   return named.size === 1 ? [...named] : Object.keys(INTAKES);
 }
 
@@ -297,15 +297,19 @@ function compareHtml(loaded) {
         };
         return `<td>${chanceHtml(s, cell)}</td>`;
       }).join("")}</tr>
-      <tr><th>Latest cut-off</th>${loaded.map((s) => `<td>${perIntake(admissionsRecords(s.urn), latestCutoffText) || "–"}</td>`).join("")}</tr>
+      <tr><th>Latest cut-off</th>${loaded.map((s) => `<td>${perIntake(s, latestCutoffText) || "–"}</td>`).join("")}</tr>
     </tbody>
   </table></div>`;
 }
 
-function outcomeHtml(loaded, intake) {
+export function outcomeHtml(loaded, intake) {
+  if (intake && !loaded.some((s) => whatIf.siblings[s.urn] || admissionsFor(s.urn, intake))) {
+    const html = `<p class="note">We don't have ${INTAKES[intake]} figures for any school in your plan, so we can't estimate offer day.</p>`;
+    return { html, pctSum: 100, probs: [], none: 1, bestIdx: 0, noneMostLikely: true };
+  }
   const outcomes = loaded.map((s) => chanceFor(s, admissionsFor(s.urn, intake)).chance);
   const { probs, none } = combineOutcomes(outcomes);
-  const segments = loaded.map((s, i) => ({ label: `your ${ordinal(i)} choice, ${s.name}`, p: probs[i], school: true })).concat([{ label: "none of these", p: none, school: false }]);
+  const segments = loaded.map((s, i) => ({ label: `your ${ordinal(i)} choice, ${s.name}`, p: probs[i], school: true, unknown: outcomes[i] == null })).concat([{ label: "none of these", p: none, school: false }]);
   const pctSum = segments.reduce((a, seg) => a + seg.p * 100, 0);
   const bestIdx = probs.reduce((best, p, i) => (p > probs[best] ? i : best), 0);
   const noneMostLikely = none > 0 && none >= Math.max(...probs, 0);
@@ -318,7 +322,7 @@ function outcomeHtml(loaded, intake) {
     </div>
     <p class="plan-most-likely">${mostLikely}</p>
     <ul class="plan-outcome-list">
-      ${segments.map((seg) => `<li><strong>${(seg.p * 100).toFixed(1)}%</strong> — ${esc(seg.label)} (${friendlyOdds(seg.p)})${seg.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}`).join("")}
+      ${segments.map((seg) => seg.unknown ? `<li><strong>Not known</strong> — ${esc(seg.label)} (hard to estimate, so not counted here)</li>` : `<li><strong>${(seg.p * 100).toFixed(1)}%</strong> — ${esc(seg.label)} (${friendlyOdds(seg.p)})${seg.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}`).join("")}
     </ul>`;
   return { html, pctSum, probs, none, bestIdx, noneMostLikely };
 }

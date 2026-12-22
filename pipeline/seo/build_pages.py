@@ -236,6 +236,15 @@ def admissions_records(doc):
     return result
 
 
+def with_both_intakes(records, school):
+    """An all-through school's records, with an empty one for an intake we have no figures for, so its page
+    says which intake the other figures are for."""
+    found = dict(records)
+    if phase(school) != "All-through" or not found.keys() & set(INTAKES.values()):
+        return records
+    return [(intake, found.get(intake, {})) for intake in INTAKES.values()]
+
+
 # Mirrors OPEN_BAND_MILES in site/js/admissions.js: a published "cut-off" beyond this
 # (e.g. 7.2 or 350 mi) means everyone in that band was offered, not a real boundary.
 OPEN_BAND_MILES = 3
@@ -395,7 +404,7 @@ def latest_distances(records):
 def admissions_history(rec, caption=""):
     """One intake's published years as a table, with its newest cut-off in a sentence."""
     if not has_admissions(rec):
-        return "<p>No admissions figures are published for this intake.</p>"
+        return "<p>We don’t have admissions figures for this intake. That does not mean it had spare places.</p>"
     rows = []
     for year, y in sorted(rec["years"].items(), reverse=True):
         distances = distance_text(y)
@@ -596,9 +605,10 @@ def render_school(item, council, peers, metadata, crosslinks=None, promo_feed=No
         # the visitor lands on the results for their home without typing it twice.
         # The map opens on Secondary unless told otherwise, and the parents' report offer only shows
         # on Primary results, so a primary or secondary school's form says which list to open.
-        start_phase = {"Primary": "primary", "Secondary": "secondary"}.get(phase(s), "")
+        # A school with both intakes asks which one, rather than opening Year 7 results for a Reception family.
+        # Its buttons carry the phase, so there is no hidden field: the map reads only the first phase it is sent.
+        start_phase = "" if len(records) > 1 else {"Primary": "primary", "Secondary": "secondary"}.get(phase(s), "")
         phase_field = f'<input type="hidden" name="phase" value="{start_phase}">' if start_phase else ""
-        # A school with figures for both intakes asks which one, rather than opening Year 7 results for a Reception family.
         buttons = ('<button class="cta" type="submit" name="phase" value="primary">Reception chances</button>'
                    '<button class="cta" type="submit" name="phase" value="secondary">Year 7 chances</button>') if len(records) > 1 else '<button class="cta" type="submit">Check my chances</button>'
         body += ('<form class="chance-form" action="/" method="get" role="search">'
@@ -780,7 +790,7 @@ def build(site, sitemap_limit=SITEMAP_LIMIT, crosslinks_path=None, house_offers_
             items = []
             for s in register.get("schools", []):
                 urn = str(s["urn"])
-                records, ofsted = admissions.get(urn, []), ofs.get("schools", {}).get(urn, {})
+                records, ofsted = with_both_intakes(admissions.get(urn, []), s), ofs.get("schools", {}).get(urn, {})
                 if closed(s, *(rec for _, rec in records), ofsted):
                     totals["closed_skipped"] += 1
                     continue

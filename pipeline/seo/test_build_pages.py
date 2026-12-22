@@ -238,16 +238,17 @@ class BuildTest(unittest.TestCase):
             with self.subTest(slot=name):
                 self.assertRegex(config, rf'\b{name}: "')
 
-    def build_all_through(self, reception, year_seven):
-        """Rebuild with school 100002 as an all-through school holding a Reception and a Year 7 record."""
+    def build_all_through(self, reception, year_seven, phase="All-through"):
+        """Rebuild with school 100002 taking Reception and Year 7; either record can be None."""
         schools = json.loads((self.site / "data/la/999/schools.json").read_text())
         for school in schools["schools"]:
             if school["urn"] == 100002:
-                school.update(name="Both Intakes Academy", phase="All-through")
+                school.update(name="Both Intakes Academy", phase=phase)
         self.write("data/la/999/schools.json", schools)
         admissions = json.loads((self.site / "data/la/999/admissions.json").read_text())
-        admissions["primary"] = {"100002": {"years": {"2026": reception}}}
-        admissions["secondary"]["100002"] = {"years": {"2026": year_seven}}
+        for key, year in (("primary", reception), ("secondary", year_seven)):
+            if year:
+                admissions.setdefault(key, {})["100002"] = {"years": {"2026": year}}
         self.write("data/la/999/admissions.json", admissions)
         seo.build(self.site, sitemap_limit=1)
         return self.path(100002).read_text(), (self.site / "council/test-and-vale/index.html").read_text()
@@ -274,23 +275,46 @@ class BuildTest(unittest.TestCase):
         self.assertIn('<span class="distance">Reception 2026: 0.30 mi</span><span class="distance">Year 7 2026: 0.89 mi</span>', council)
 
     def test_all_through_school_page_asks_which_chances_to_check(self):
-        # Act
-        page, _ = self.build_all_through({"max_distance": 0.304}, {"max_distance": 0.887})
-        form = page[page.index('<form class="chance-form"'):page.index("</form>")]
+        # The register lists one such school as Secondary. The map reads the first phase it is sent, so a hidden
+        # "secondary" ahead of the buttons would open the Year 7 list for a Reception family.
+        for phase in ("All-through", "Secondary"):
+            with self.subTest(phase=phase):
+                # Act
+                page, _ = self.build_all_through({"max_distance": 0.304}, {"max_distance": 0.887}, phase)
+                form = page[page.index('<form class="chance-form"'):page.index("</form>")]
 
-        # Assert
-        self.assertIn('name="phase" value="primary">Reception chances</button>', form)
-        self.assertIn('name="phase" value="secondary">Year 7 chances</button>', form)
-        self.assertNotIn('type="hidden"', form)
-        self.assertNotIn("Check my chances", form)
+                # Assert
+                self.assertIn('name="phase" value="primary">Reception chances</button>', form)
+                self.assertIn('name="phase" value="secondary">Year 7 chances</button>', form)
+                self.assertEqual(form.count('name="phase"'), 2)
+                self.assertNotIn("Check my chances", form)
 
     def test_an_intake_with_no_cut_off_says_so_rather_than_showing_the_other(self):
         # Act
         page, council = self.build_all_through({"max_distance": 0.295, "pan": 60}, {"max_distance": {"All": None}})
 
         # Assert
-        self.assertIn("<h3>Year 7 places</h3><p>No admissions figures are published for this intake.</p>", page)
+        self.assertIn("<h3>Year 7 places</h3><p>We don’t have admissions figures for this intake.", page)
         self.assertIn('<span class="distance">Reception 2026: 0.29 mi</span><span class="distance">Year 7: not published</span>', council)
+
+    def test_an_all_through_school_with_one_record_says_which_intake_it_is(self):
+        # Act
+        page, council = self.build_all_through(None, {"max_distance": {"All": 0.501}})
+
+        # Assert: a Reception family can't take the Year 7 figures for theirs.
+        self.assertIn("<h3>Reception places</h3><p>We don’t have admissions figures for this intake.", page)
+        self.assertIn('<h3>Year 7 places</h3><table class="responsive admissions">', page)
+        self.assertEqual(page.count('<table class="responsive admissions">'), 1)
+        self.assertIn('<span class="distance">Reception: not published</span><span class="distance">Year 7 2026: 0.50 mi</span>', council)
+
+    def test_an_all_through_school_with_no_records_is_unchanged(self):
+        # Act
+        page, council = self.build_all_through(None, None)
+
+        # Assert
+        self.assertNotIn("Reception places", page)
+        self.assertNotIn("chance-form", page)
+        self.assertNotIn("Reception: not published", council)
 
     def test_a_school_with_one_record_is_not_labelled_by_intake(self):
         # Act

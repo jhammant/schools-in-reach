@@ -1,5 +1,5 @@
 import { $, $$, esc, fmt, humanize } from "./util.js";
-import { state, load, laFile, admissionsRecords, perIntake, INTAKES, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
+import { state, load, laFile, admissionsRecords, perIntake, takesBothIntakes, INTAKES, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
 import { elevenPlusNote } from "./eleven_plus.js";
 import { renderAdmissions, reachPill } from "./admissions.js";
 import { ofstedHeadline } from "./ofsted.js";
@@ -45,7 +45,7 @@ export async function renderSchool(urn, { tab = "overview", onBack } = {}) {
     <div class="detail-head">
       <h2>${esc(s.name)}</h2>
       <p class="sub">${esc(sub)}</p>
-      <div class="pills">${perIntake(admissionsRecords(s.urn), (rec) => reachPill(rec, s._dist, s))}${s._dist != null ? `<span class="pill plain">${fmt.mi(s._dist)} from ${esc(state.home?.label || "you")}</span>` : ""}${ofsted}</div>
+      <div class="pills">${perIntake(s, (rec) => reachPill(rec, s._dist, s))}${s._dist != null ? `<span class="pill plain">${fmt.mi(s._dist)} from ${esc(state.home?.label || "you")}</span>` : ""}${ofsted}</div>
     </div>
     <div class="actions">
       <button class="btn secondary" data-action="shortlist">${state.shortlist.has(s.urn) ? "★ On shortlist" : "☆ Add to shortlist"}</button>
@@ -95,7 +95,7 @@ async function showTab(s, tab) {
   };
   if (tab === "admissions") {
     const records = admissionsRecords(s.urn);
-    if (records.length > 1) renderIntakes(body, s, records, admissions?.sources);
+    if (records.length && takesBothIntakes(s)) renderIntakes(body, s, records, admissions?.sources);
     else renderAdmissions(body, s, records[0], mapApi, admissions?.sources);
     // "How do I even apply for this one?" belongs above the figures, not below them.
     const cross = crossCouncilNote(s);
@@ -106,14 +106,15 @@ async function showTab(s, tab) {
 }
 
 /**
- * An all-through school's Reception and Year 7 figures, one under the other. The map has room for one
- * intake's rings at a time: it starts on the first and follows whichever the family is looking through.
+ * An all-through school's Reception and Year 7 figures, one under the other, saying so when we only have one
+ * of them. The map has room for one intake's rings at a time: it starts on the first we have figures for and
+ * follows whichever the family is looking through.
  */
-function renderIntakes(body, s, records, sources) {
+export function renderIntakes(body, s, records, sources, map = mapApi) {
   body.innerHTML = `
     <p class="note">This school takes children into Reception and into Year 7. Each has its own places and its own cut-off.</p>
-    <div class="chips" style="align-items:center"><span class="small muted">Show on the map</span>${records.map((r) => `<button class="chip" data-map-intake="${r.phase}">${INTAKES[r.phase]}</button>`).join("")}</div>
-    ${records.map((r) => `<section aria-label="${INTAKES[r.phase]} places"><h2 style="font-size:16px;margin:22px 0 8px">${INTAKES[r.phase]} places</h2><div data-intake="${r.phase}"></div></section>`).join("")}`;
+    ${records.length > 1 ? `<div class="chips" style="align-items:center"><span class="small muted">Show on the map</span>${records.map((r) => `<button class="chip" data-map-intake="${r.phase}">${INTAKES[r.phase]}</button>`).join("")}</div>` : ""}
+    ${Object.entries(INTAKES).map(([phase, intake]) => `<section aria-label="${intake} places"><h2 style="font-size:16px;margin:22px 0 8px">${intake} places</h2><div data-intake="${phase}">${records.some((r) => r.phase === phase) ? "" : `<p class="note">We don't have ${intake} figures for this school.</p>`}</div></section>`).join("")}`;
   const drawings = {};
   const showOnMap = (phase) => {
     $$("[data-map-intake]", body).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mapIntake === phase)));
@@ -121,7 +122,7 @@ function renderIntakes(body, s, records, sources) {
   };
   records.forEach((rec) => {
     const draw = (fn) => { drawings[rec.phase] = fn; showOnMap(rec.phase); };
-    const intakeMap = { showRings: (...args) => draw(() => mapApi.showRings(...args)), clearRings: () => draw(mapApi.clearRings) };
+    const intakeMap = { showRings: (...args) => draw(() => map.showRings(...args)), clearRings: () => draw(map.clearRings) };
     renderAdmissions($(`[data-intake="${rec.phase}"]`, body), s, rec, intakeMap, sources);
   });
   $$("[data-map-intake]", body).forEach((b) => b.addEventListener("click", () => showOnMap(b.dataset.mapIntake)));
