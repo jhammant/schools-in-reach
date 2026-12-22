@@ -1,5 +1,5 @@
 #!/bin/bash
-# Nightly reading of parents' associations' accounts (loom job pta-accounts-night, 20:00): read until 09:00 with
+# Nightly reading of parents' associations' accounts (a scheduled job ran it at 20:00): read until 09:00 with
 # the local models, two at a time (backing off while the load average is over 60), then unload them so the Mac is free in the day. Resumable; one run at a time;
 # exits at once when every association has been read. caffeinate keeps the Mac awake while it runs (not with the lid shut).
 set -euo pipefail

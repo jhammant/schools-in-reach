@@ -112,7 +112,8 @@ PMTiles basemap, which the live site serves from S3 behind CloudFront.
 Deployment is a container of nginx plus the static site: see `deploy/railway/`. `deploy.sh` ships the
 checkout it runs in, so it first fetches `origin/main` and stops if the checkout is missing any of
 it, or has uncommitted changes in `site/`, `pipeline/` or `deploy/`. `DEPLOY_ANY_CHECKOUT=1` skips
-that check, for an emergency or a deliberate rollback.
+that check, for an emergency or a deliberate rollback. School Money is a second container with its own
+`deploy/money/deploy.sh`, which makes the same check.
 
 ## Admissions data
 
@@ -268,7 +269,10 @@ deploy. Then:
   to `INDEXNOW_WAIT` seconds (default 1200) until the live site serves the key file and the
   sitemap index that was just built, reads the live sitemap, and posts every page URL to
   `api.indexnow.org` in batches of 10,000. A failed submission never fails the deploy.
-- Without `INDEXNOW_KEY` nothing is written, fetched or sent.
+- School Money submits only when a page's HTML has changed since the last accepted submission. Its
+  sitemap dates are those of its newest data, not of the build, so its deploy also waits for the live
+  site to serve the new build's `data/pages.sha256` (`deploy/money/fingerprint.py`).
+- Without `INDEXNOW_KEY` no key file is written, and nothing is fetched or sent.
 
 ```bash
 INDEXNOW_KEY=… python3 pipeline/seo/indexnow.py submit https://money.schoolsinreach.com/sitemap.xml --dry-run
