@@ -374,6 +374,24 @@ class AcademyMergeTest(FixtureTest):
         self.assertEqual(by_urn["140004"]["donations_revenue"], 700)
         self.assertEqual(by_urn["140004"]["lines"], {"bai140": 700})
 
+    def test_row_without_money_does_not_count_towards_the_months(self):
+        # Arrange: the leaving trust's row covers 10 months but its money cells are blank (as 136639 in 2024-25).
+        blank = aar_row(140007, trust="Old Trust", months=10)
+        blank[-len(finance.AAR_MAP):] = [None] * len(finance.AAR_MAP)
+        rows_in = [aar_header(), blank,
+                   aar_row(140007, income=1170000, spend=1133000, reserve=40000, trust="New Trust", joined=45839, months=2)]
+        path = self.aar_file(rows_in)
+        # Act
+        rows, _ = fh.read_workbook(path)
+        # Assert
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["period_months"], 2)
+        self.assertEqual(rows[0]["total_income"], 1170000)
+        self.assertEqual(rows[0]["total_expenditure"], 1133000)
+        self.assertEqual(rows[0]["in_year_balance"], 37000)
+        self.assertEqual(rows[0]["revenue_reserve"], 40000)
+        self.assertEqual(rows[0]["trust"], "New Trust")
+
     def test_mixed_excel_serial_and_text_join_dates_share_one_epoch(self):
         # Arrange: an earlier textual date and a later Excel serial for the same academy.
         later_serial = (date(2024, 3, 1) - date(1899, 12, 30)).days
