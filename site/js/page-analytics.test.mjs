@@ -25,6 +25,7 @@ function setup(key = CONFIG.posthog.key, checkoutUrl = CONFIG.agents.checkoutUrl
     "#agents-contact", "#agents-contact-link", "#demo-postcode-form", "#demo-postcode-input",
     "#demo-postcode-error", "#demo-heading", "#demo-postcode"].map(id => [id, element()]));
   nodes[".demo[data-schools-in-reach]"] = { dataset: { postcode: "E8 1DY" }, querySelector: () => null };
+  nodes["#agents-contact"].hidden = false; // as the page ships
   nodes["#embed-code"].textContent = '<div data-postcode="E8 1DY"></div>';
   const copied = [];
   const context = vm.createContext({
@@ -103,7 +104,7 @@ await test("the contact link, once a mailbox is configured, sends one cta_click 
   assert.deepEqual({ ...clicks[0][2] }, { product: "schoolsinreach-agents", page_type: "agents", offer: "agents-contact" });
   assert.ok(!JSON.stringify(context.window.posthog).includes("example.com"));
 });
-await test("with no mailbox configured the contact line stays hidden and nothing listens on it", () => {
+await test("with no mailbox configured the contact line is hidden and nothing listens on it", () => {
   // Arrange / Act
   const { context, nodes } = setup();
   vm.runInContext(agents, context);

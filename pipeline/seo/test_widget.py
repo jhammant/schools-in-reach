@@ -91,7 +91,7 @@ class WidgetTest(unittest.TestCase):
         self.assertNotIn("coming soon", html.lower())
         self.assertIn("https://billing.stripe.com/p/login/", html)
 
-    def test_statement_name_is_stated_and_contact_address_comes_only_from_config(self):
+    def test_statement_name_is_stated(self):
         # Arrange
         path = SITE / "agents/index.html"
         # Act
@@ -99,10 +99,21 @@ class WidgetTest(unittest.TestCase):
         # Assert: buyers are told the name their bank will show.
         self.assertIn("card statement as ROLOZOLO LTD", html)
         self.assertIn("What will appear on our card statement?", html)
-        # The contact line ships hidden and empty; agents.js fills it from CONFIG.agents.contactEmail.
-        self.assertIn('<p id="agents-contact" hidden>', html)
-        self.assertIn('<a id="agents-contact-link"></a>', html)
-        self.assertNotIn("mailto:", html)
+
+    def test_contact_address_shows_without_javascript_and_matches_config(self):
+        # Arrange
+        config = (SITE / "js/config.js").read_text()
+        agents_email = re.search(r'agents: \{[^}]*contactEmail: "([^"]*)"', config).group(1)
+        site_email = re.search(r'^  contactEmail: "([^"]*)"', config, re.M).group(1)
+        for page, link_id, email in (("agents/index.html", "agents-contact-link", agents_email), ("privacy.html", "contact-email", site_email)):
+            with self.subTest(page=page):
+                # Act
+                html = (SITE / page).read_text()
+                # Assert: the static page carries the address config.js names, as a mail link, in view.
+                self.assertRegex(email, r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+                self.assertIn(f'<a id="{link_id}" href="mailto:{email}">{email}</a>', html)
+                self.assertNotIn("coming soon", html.lower())
+        self.assertIn('<p id="agents-contact">', (SITE / "agents/index.html").read_text())
 
     def test_agents_footer_and_static_analytics_excludes_embed(self):
         html = (SITE / "agents/index.html").read_text()

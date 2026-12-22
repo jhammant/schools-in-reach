@@ -286,16 +286,18 @@ when ready. The same URL is written into the two trial buttons in
 `site/agents/index.html`, so checkout works without JavaScript;
 `pipeline/seo/test_widget.py` fails if the two drift apart. Emptying `checkoutUrl`
 makes the script show “Coming soon” instead.
-`CONFIG.agents.contactEmail` is empty by default, and the page then shows no contact
-line. Set it to a mailbox you read and “Questions before you start? Email …” appears
-under the pricing button. The page also tells buyers that their card statement will
-read ROLOZOLO LTD (the Stripe account's statement name); change that wording if the
-statement name changes.
+`CONFIG.agents.contactEmail` is the address in “Questions before you start? Email …” under
+the pricing button. It is written into `site/agents/index.html` too, so it shows without
+JavaScript; emptying the setting makes the script hide the line. The site-wide
+`CONFIG.contactEmail` is the address on `site/privacy.html`. `pipeline/seo/test_widget.py`
+fails if a page and its setting differ, so change both. The agents page also tells buyers
+that their card statement will read ROLOZOLO LTD (the Stripe account's statement name);
+change that wording if the statement name changes.
 After checkout, email the branch its ID and snippet within one working day.
 
 For the side-projects tracker, `site/js/agents.js` also sends the funnel event names shared
 by all Hammant Labs sites: each trial button click sends `checkout` (as well as the older
-`agents_cta_click`), and the contact link, once a mailbox is set, sends `cta_click` with
+`agents_cta_click`), and the contact link sends `cta_click` with
 `offer: "agents-contact"`. They carry fixed values only (`product`, `page_type`, `plan`,
 `offer`), never the address or anything typed; `node site/js/page-analytics.test.mjs`
 checks this. A payment itself is not counted here: the Stripe payment link has no success

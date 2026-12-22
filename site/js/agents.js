@@ -28,7 +28,8 @@ for (const link of document.querySelectorAll(".trial-cta")) {
 // The page ships with the live checkout link so it works without this script;
 // if checkout is ever switched off in config.js, say so instead.
 if (!checkout) document.querySelector("#checkout-status").textContent = "Trial registration is coming soon.";
-// A contact address is shown only once CONFIG.agents.contactEmail is set; none ships by default.
+// The page ships with the contact address so it shows without this script;
+// if CONFIG.agents.contactEmail is ever emptied, take the line away instead.
 const contactEmail = String(CONFIG.agents.contactEmail || "").trim();
 const contact = document.querySelector("#agents-contact");
 const contactLink = document.querySelector("#agents-contact-link");
@@ -37,7 +38,7 @@ if (contact && contactLink && /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(contact
   contactLink.textContent = contactEmail;
   contact.hidden = false;
   contactLink.addEventListener("click", () => track("cta_click", { ...FUNNEL, offer: "agents-contact" }));
-}
+} else if (contact) contact.hidden = true;
 const copy = document.querySelector("#copy-code");
 copy.hidden = false;
 copy.addEventListener("click", async () => {
