@@ -109,7 +109,10 @@ The generated `site/data/` (about 400 MB) and the 3 GB basemap are not in this
 repository; the pipelines rebuild them. `pipeline/tiles/build.sh` builds the UK
 PMTiles basemap, which the live site serves from S3 behind CloudFront.
 
-Deployment is a container of nginx plus the static site: see `deploy/railway/`.
+Deployment is a container of nginx plus the static site: see `deploy/railway/`. `deploy.sh` ships the
+checkout it runs in, so it first fetches `origin/main` and stops if the checkout is missing any of
+it, or has uncommitted changes in `site/`, `pipeline/` or `deploy/`. `DEPLOY_ANY_CHECKOUT=1` skips
+that check, for an emergency or a deliberate rollback.
 
 ## Admissions data
 
