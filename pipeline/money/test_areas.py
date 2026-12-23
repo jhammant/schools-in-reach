@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 
-from pipeline.money import areas
+from pipeline.money import areas, series
 
 REAL_HISTORY = Path("/Users/jhammant/dev/personal/SchoolCatchmentArea/pipeline/.cache/dfe/finance_history.jsonl")
 REAL_SITE_DATA = Path("/Users/jhammant/dev/personal/SchoolCatchmentArea/site/data")
@@ -203,6 +204,16 @@ class BuildAreasTest(unittest.TestCase):
         return areas.build_areas(self.rows, schools or self.schools, self.pta, self.dsg, self.data,
                                  constituencies_path=constituencies_path or Path(self.tmp.name) / "missing.json")
 
+    def test_a_school_counts_under_each_years_return_not_todays_governance(self):
+        # Arrange: School 7 is an academy today, but its 2022-23 return was a council-run (CFR) one, before it converted
+        self.rows["100007"].insert(0, row("100007", "2023-03", 1_900_000, 1_850_000, 200_000, pupils=480))
+        # Act
+        by_year = self.build()["councils"]["204"]["by_year"]
+        # Assert
+        self.assertEqual(by_year["2022-23"]["council-run"]["schools"], 1)
+        self.assertEqual(by_year["2022-23"]["academy"]["schools"], 0)
+        self.assertEqual(by_year["2024-25"]["academy"]["schools"], 2)
+
     def test_splits_counts_and_medians(self):
         # Act
         result = self.build()
@@ -237,18 +248,20 @@ class BuildAreasTest(unittest.TestCase):
         self.assertIsNone(academy["income_pp_median"])
 
     def test_pta_counts_the_school_year_holding_the_return_and_hides_reviewed_charities(self):
-        # Act: a council-run school's July 2024 return is 2024-25 (April-March); July 2025 is 2025-26.
+        # Act: July 2024 belongs to academic year 2023-24 and July 2025 to 2024-25 for every school.
         result = self.build()
         latest = result["councils"]["204"]["by_year"]["2024-25"]["all"]
         earlier = result["councils"]["204"]["by_year"]["2023-24"]["all"]
         # Assert
         self.assertEqual(latest["pta_schools"], 1)
         self.assertIsNone(latest["pta_pp_median"])     # under five schools with a PTA figure
-        self.assertEqual(earlier["pta_schools"], 0)
+        self.assertEqual(earlier["pta_schools"], 1)
+        self.assertIsNone(earlier["pta_pp_median"])
         self.assertEqual(areas.pta_income_for(self.pta["schools"]["100000"], 2025), 20_000)
         self.assertIsNone(areas.pta_income_for(self.pta["schools"]["100001"], 2025))
-        self.assertEqual(set(result["pta"]["by_year"]), {"2024-25", "2025-26"})
-        self.assertEqual(result["pta"]["by_year"]["2024-25"]["income"], 10_000)
+        self.assertEqual(set(result["pta"]["by_year"]), {"2023-24", "2024-25"})
+        self.assertEqual(result["pta"]["by_year"]["2023-24"]["income"], 10_000)
+        self.assertEqual(result["pta"]["by_year"]["2024-25"]["income"], 20_000)
 
     def test_s_gains_statuses_government_funding_and_real_terms_medians(self):
         # Act
@@ -319,6 +332,18 @@ class BuildAreasTest(unittest.TestCase):
         self.assertEqual(trust["by_year"]["2024-25"]["council-run"]["schools"], 0)
         self.assertEqual(sum(trust["statuses_latest"].values()), 5)
 
+    def test_dsg_provisional_years_come_from_the_source_notes(self):
+        # Arrange: la_dsg.json's own note shape, an explicit list, and notes that only mention the word.
+        dsg = {"provisional": ["2026-27"], "source": {"notes": [
+            "2025-26 is the newest year: data as submitted by LAs; treat as provisional. Earlier years are identical.",
+            "Data quality is weaker before 2018-19; nothing here is provisional.",
+            "2024-25 matches the official statistics."]}}
+        # Act
+        years = areas.dsg_provisional(dsg)
+        # Assert
+        self.assertEqual(years, {"2025-26", "2026-27"})
+        self.assertEqual(areas.dsg_provisional(None), set())
+
     def test_dsg_per_pupil_uses_that_years_pupils(self):
         # Act
         result = self.build()
@@ -326,7 +351,8 @@ class BuildAreasTest(unittest.TestCase):
         council = result["councils"]["204"]
         self.assertEqual(council["dsg"]["2024-25"]["balance"], -16_000_000)
         self.assertAlmostEqual(council["dsg"]["2024-25"]["per_pupil"], -16_000_000 / council["pupils_by_year"]["2024-25"])
-        self.assertEqual(council["dsg"]["2025-26"], {"balance": -20_000_000, "per_pupil": None})
+        self.assertEqual(council["dsg"]["2024-25"]["pupils"], council["dsg_pupils_by_year"]["2024-25"])  # the denominator
+        self.assertEqual(council["dsg"]["2025-26"], {"balance": -20_000_000, "per_pupil": None, "pupils": None})
         england = result["england"]
         self.assertEqual(england["dsg"]["2024-25"]["balance"], -3_000_000_000)
         self.assertEqual(result["regions"]["London"]["dsg"], {})
@@ -360,6 +386,32 @@ class BuildAreasTest(unittest.TestCase):
         self.assertEqual(result["councils"]["204"]["schools_by_year"]["2024-25"], 8)
 
 
+class FixWaveOneAreasTest(unittest.TestCase):
+    """Reserve medians leave out a trust-held zero; deficits per pupil leave out pupils that don't match the money."""
+
+    def test_reserve_held_by_trust_is_left_out_of_reserve_medians(self):
+        # Arrange: one academy's two years judged 'reserve_held_by_trust' (its own reserve is zero).
+        rows = [row("140001", end, 2_000_000, 1_990_000, 0, source="AAR") for end in ("2024-08", "2025-08")]
+        held = [{"year": "2023-24", "status": "reserve_held_by_trust", "reserve": 0, "reserve_pp": 0.0},
+                {"year": "2024-25", "status": "reserve_held_by_trust", "reserve": 0, "reserve_pp": 0.0}]
+        # Act
+        with unittest.mock.patch.object(areas, "status_by_year", lambda rows: held):
+            entries = areas.school_years(rows, None)
+        # Assert
+        self.assertEqual([e["reserve_pp"] for e in entries], [None, None])
+        self.assertEqual([e["status"] for e in entries], ["reserve_held_by_trust"] * 2)
+
+    def test_deficit_per_pupil_leaves_out_returns_whose_pupils_are_suspect(self):
+        # Arrange: five schools in deficit; one is a federation lead listing one school's pupils for the federation's money.
+        entries = [{"reserve": -100_000, "pupils": 400, "pp_pupils": 400, "status": "in_deficit"} for _ in range(4)]
+        entries.append({"reserve": -900_000, "pupils": 300, "pp_pupils": None, "status": "in_deficit"})
+        # Act
+        s = areas.summarise(entries)
+        # Assert
+        self.assertEqual((s["in_deficit"], s["deficit_total"]), (5, -1_300_000))
+        self.assertEqual(s["deficit_pp"], -400_000 / 1_600)
+
+
 class PtaTest(unittest.TestCase):
     """The national PTA block: year rule, shared split, review and hold-back, bands, tags and rankings."""
 
@@ -385,6 +437,7 @@ class PtaTest(unittest.TestCase):
                          "history": [{"period_end": e, "income": i, "expenditure": i - 1_000} for e, i in history],
                          "match": {"method": "postcode", "evidence": "test", "confidence": "high"}}, **extra)
 
+        # July 2024 belongs to 2023-24 for both sources, with 100 pupils; 2024-25 has 200.
         schools = {str(100000 + i): [charity(2000 + i, f"Friends of School {i}", [("2024-07", 10_000 * (i + 1))])]
                    for i in range(10)}
         # An infant/junior pair sharing one association: split equally.
@@ -404,34 +457,56 @@ class PtaTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_pta_year_follows_the_schools_own_year(self):
+    def test_pta_year_uses_the_academic_year_for_all_schools(self):
         # Assert: the shared contract examples, through series.pta_year when present and the local copy.
+        cases = (("2023-03", "2022-23"), ("2023-04", "2022-23"), ("2025-08", "2024-25"),
+                 ("2024-09", "2024-25"), ("2025-09", "2025-26"), ("2024-12-31", "2024-25"))
         for fn in (areas.pta_year, areas.local_pta_year):
-            self.assertEqual(fn("2023-03", "CFR"), "2022-23")
-            self.assertEqual(fn("2025-08", "CFR"), "2025-26")
-            self.assertEqual(fn("2025-08", "AAR"), "2024-25")
-            self.assertEqual(fn("2024-09", "AAR"), "2024-25")
+            for source in ("CFR", "AAR"):
+                for period_end, expected in cases:
+                    with self.subTest(function=fn.__name__, source=source, period_end=period_end):
+                        self.assertEqual(fn(period_end, source), expected)
         years = [row("1", "2024-03", 1, 1, 1), row("1", "2025-08", 1, 1, 1, source="AAR")]
         self.assertEqual(areas.return_source("2025-07", years), "AAR")   # inside the academy's own year
         self.assertEqual(areas.return_source("2024-02", years), "CFR")
         self.assertEqual(areas.return_source("2027-01", years), "AAR")   # nearest return
 
     def test_by_year_splits_shared_charities_and_skips_held_ones(self):
-        # Assert: July 2024 is 2024-25 for council-run schools and 2023-24 for academies.
+        # Assert: all July 2024 returns share academic year 2023-24; the shared charity is split and counted once.
         by_year = self.result["by_year"]
-        self.assertEqual(set(by_year), {"2023-24", "2024-25"})
-        council_run = by_year["2024-25"]
-        self.assertEqual(council_run["schools"], 5)
-        self.assertEqual(council_run["ptas"], 4)            # the shared charity once
-        self.assertEqual(council_run["income"], 30_000 + 30_000 + 40_000 + 50_000)
-        self.assertEqual(by_year["2023-24"]["income"], sum(10_000 * (i + 1) for i in range(5, 10)))
+        self.assertEqual(set(by_year), {"2023-24"})
+        academic_year = by_year["2023-24"]
+        self.assertEqual(academic_year["schools"], 10)
+        self.assertEqual(academic_year["ptas"], 9)            # the shared charity once
+        self.assertEqual(academic_year["income"], 30_000 + sum(10_000 * (i + 1) for i in range(2, 10)))
         self.assertEqual(self.result["held"], [{"charity_number": 4000, "name": "Big Foundation", "income": 900_000}])
 
+    def test_changed_charity_year_end_sums_distinct_returns_like_the_school_series(self):
+        # Arrange: URN 101046's two period ends both fall in academic year 2025-26.
+        years = [row("101046", "2026-03", 1_000_000, 990_000, 50_000, pupils=100)]
+        for ends in [("2025-09", "2026-08"), ("2026-08-01", "2026-08-31")]:
+            with self.subTest(ends=ends):
+                charities = [{"charity_number": 123, "name": "Friends", "shared_with": ["101047"],
+                              "history": [{"period_end": ends[1], "income": 18_000, "expenditure": 16_000},
+                                          {"period_end": ends[0], "income": 1, "expenditure": 1},
+                                          {"period_end": ends[0], "income": 37_524, "expenditure": 30_000}]}]
+                # Act: a repeated period end counts once, using the last entry as series._pta does.
+                school_series = series.school_series(years, charities)["pta"]["2025-26"]
+                area_slot = areas.school_pta(years, charities)[("2025-26", "CFR")]
+                school_entry = areas.school_years(years, charities)[0]
+                # Assert: split the combined returns equally between the two schools.
+                self.assertEqual(area_slot["income"], (37_524 + 18_000) / 2)
+                self.assertEqual(area_slot["spend"], (30_000 + 16_000) / 2)
+                self.assertEqual(area_slot["by_charity"], {123: area_slot["income"]})
+                self.assertEqual(area_slot["income"], school_series["income"])
+                self.assertEqual(area_slot["spend"], school_series["spend"])
+                self.assertEqual(school_entry["pta_pp"], area_slot["income"] / 100)
+
     def test_per_pupil_uses_that_years_pupils(self):
-        # Assert: council-run 2024-25 has 200 pupils; academies' 2023-24 (to August 2024) has 100.
+        # Assert: both sources use 2023-24's 100 pupils, not the latest finance year's 200.
         top = {t["urn"]: t for t in self.result["top"]}
         self.assertEqual(top["100000"]["income"], 15_000)
-        self.assertEqual(top["100000"]["pp"], 75)
+        self.assertEqual((top["100000"]["year_end"], top["100000"]["pupils"], top["100000"]["pp"]), ("2023-24", 100, 150))
         self.assertEqual((top["100005"]["year_end"], top["100005"]["pupils"], top["100005"]["pp"]), ("2023-24", 100, 600))
 
     def test_top_is_recomputed_and_never_ranks_a_flagged_mismatch(self):
@@ -445,12 +520,13 @@ class PtaTest(unittest.TestCase):
         self.assertEqual({t["urn"]: t["confidence"] for t in self.result["top"]}["100004"], "medium")
 
     def test_bands_and_tags_use_each_schools_latest_return(self):
-        # Assert
-        self.assertEqual(self.result["window"], ["2023-24", "2024-25"])
+        # Assert: every school's latest return is in 2023-24, so the comparison window ends there.
+        self.assertEqual(self.result["window"], ["2022-23", "2023-24"])
         self.assertEqual(sum(b["schools"] for b in self.result["by_band"].values()), 10)
         self.assertIsNone(self.result["by_band"]["1"]["median_pp"])   # two schools: withheld
         governance = self.result["by_tag"]["governance"]
         self.assertEqual((governance["council-run"]["schools"], governance["academy"]["schools"]), (5, 5))
+        self.assertEqual(governance["council-run"]["median_pp"], 300)
         self.assertEqual(governance["academy"]["median_pp"], 800)
         self.assertEqual(self.result["by_tag"]["admissions"]["grammar"]["schools"], 1)
 

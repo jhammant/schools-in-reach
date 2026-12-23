@@ -1,0 +1,22 @@
+/* School Money: section tags for the saved reader.
+   The home picker and slim quick-links strip use app.css. */
+
+/* ---------- tags on a school page's sections ---------- */
+.sp-sec[data-readers] > h2::after, .sp-sec[data-readers] > .status-line::after { display: inline-block; margin-left: 10px; padding: 0 9px;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: .75rem; font-weight: 700; letter-spacing: .02em;
+  line-height: 1.7; vertical-align: middle; white-space: nowrap; }
+html[data-reader="parent"] .sp-sec[data-readers~="parent"] > h2::after,
+html[data-reader="parent"] .sp-sec[data-readers~="parent"] > .status-line::after { content: "For parents"; content: "For parents" / ""; }
+html[data-reader="governor"] .sp-sec[data-readers~="governor"] > h2::after,
+html[data-reader="governor"] .sp-sec[data-readers~="governor"] > .status-line::after { content: "For governors"; content: "For governors" / ""; }
+html[data-reader="ptfa"] .sp-sec[data-readers~="ptfa"] > h2::after,
+html[data-reader="ptfa"] .sp-sec[data-readers~="ptfa"] > .status-line::after { content: "For PTFAs"; content: "For PTFAs" / ""; }
+html[data-reader="leader"] .sp-sec[data-readers~="leader"] > h2::after,
+html[data-reader="leader"] .sp-sec[data-readers~="leader"] > .status-line::after { content: "For school leaders"; content: "For school leaders" / ""; }
+html[data-reader="pupil"] .sp-sec[data-readers~="pupil"] > h2::after,
+html[data-reader="pupil"] .sp-sec[data-readers~="pupil"] > .status-line::after { content: "For pupils"; content: "For pupils" / ""; }
+
+@media print {
+  .aud-bar, #for-you { display: none !important; }
+  .sp-sec[data-readers] > h2::after, .sp-sec[data-readers] > .status-line::after { content: none !important; }
+}
