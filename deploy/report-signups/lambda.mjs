@@ -42,6 +42,18 @@ export function createLimiter({ max = 5, windowMs = 10 * 60 * 1000 } = {}) {
   };
 }
 
+/** The connection an address belongs to: itself for IPv4, its /64 for IPv6, where one line has that whole block. */
+export function connectionOf(ip) {
+  const address = String(ip || "").toLowerCase().split("%")[0];
+  if (!address.includes(":") || address.includes(".")) return address.replace(/^::ffff:/, "");
+  const [head, tail] = address.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const gap = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
+  const groups = [...left, ...Array(gap).fill("0"), ...right];
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
 function reply(status, body, origin) {
   const headers = { "content-type": "application/json", "cache-control": "no-store", vary: "origin" };
   if (origin) {
@@ -90,7 +102,7 @@ export function createHandler({ save, allowedOrigins = DEFAULT_ORIGINS, now = ()
     if (input.website) return reply(200, { ok: true }, origin);
     const email = cleanEmail(input.email);
     if (!email) return reply(400, { ok: false, error: "email" }, origin);
-    if (!allow(event?.requestContext?.http?.sourceIp || "", nowMs)) return reply(429, { ok: false, error: "slow_down" }, origin);
+    if (!allow(connectionOf(event?.requestContext?.http?.sourceIp), nowMs)) return reply(429, { ok: false, error: "slow_down" }, origin);
 
     try {
       await save(email, { created: new Date(nowMs).toISOString(), ttl: DELETE_AT });
