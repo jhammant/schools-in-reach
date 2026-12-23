@@ -367,6 +367,17 @@ class WhoRunsItTest(unittest.TestCase):
             with self.subTest(words=words):
                 self.assertIn(words, text)
 
+    def test_contact_page_sends_each_nation_and_each_appeal_to_the_right_place(self):
+        # Arrange / Act
+        body = Body(SITE / "contact/index.html")
+        text = body.plain()
+        # Assert: Northern Ireland's councils have no part in admissions, and no council decides an appeal.
+        self.assertIn("In England, Scotland and Wales , ask your council's admissions team", text)
+        self.assertIn("In Northern Ireland , ask the Education Authority, not your council", text)
+        self.assertIn("https://www.eani.org.uk/parents/admissions", body.links)
+        self.assertIn("In England and Wales an independent panel decides, and in Northern Ireland an independent tribunal", text)
+        self.assertNotIn("the one that counts", text)
+
     def test_contact_answers_with_and_without_the_slash_and_is_never_cached(self):
         # Arrange
         nginx = (SITE.parent / "deploy/railway/nginx.conf.template").read_text(encoding="utf-8")
@@ -402,9 +413,10 @@ class WhoRunsItTest(unittest.TestCase):
         # ads.js fetches Google's script as the page opens, so nothing may promise that it waits.
         for promise in ("only after that choice", "first see Google's consent message", "only if you agree"):
             self.assertNotIn(promise, text)
-        # build_pages.py gives advert places only to school pages with offer figures, which are a minority.
+        # build_pages.py gives advert places only to school pages with one of these figures, which are a minority.
         self.assertNotIn("most school pages", text)
-        self.assertIn("school pages that show offer figures", text)
+        self.assertIn("school pages that show applications, offers or last distances", text)
+        self.assertNotIn("offer figures", text)
 
     def test_privacy_page_names_every_outside_service_the_pages_fetch_from(self):
         # Arrange: every address in the site's own code, and in the script that writes the Area tab's

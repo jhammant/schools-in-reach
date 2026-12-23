@@ -398,13 +398,26 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("not published by the council", text)
         self.assertIn("Each school’s page says why.", text)
 
-    def test_a_council_we_searched_without_success_is_not_called_not_loaded(self):
-        # Act
+    def test_a_council_we_searched_without_success_is_only_said_to_lack_offers_and_distances(self):
+        # Arrange / Act: the search was for who got in. Places are in the admissions policy, which councils do publish.
         text = self.add_council([{"urn": 200001, "name": "Elm Primary", "phase": "Primary"}],
                                 {"primary": {}, "secondary": {}, "coverage": {"primary_years": [], "missing": "Searched; none published."}})
         # Assert
-        self.assertIn("We looked for Oakshire’s admissions figures and found none published.", text)
-        self.assertNotIn("not loaded", text)
+        for page in (text, self.path(200001).read_text()):
+            self.assertIn("We looked for past offers and last distances offered in Oakshire and found none published.", page)
+            self.assertIn("We have not loaded the number of places. The school or the council may publish it", page)
+            self.assertNotIn("admissions figures and found none", page)
+
+    def test_adverts_stand_beside_each_kind_of_figure_the_privacy_page_names(self):
+        # Arrange: one kind of figure each; a number of places alone brings no advert.
+        years = {200001: {"applications": 60}, 200002: {"total_offers": 30}, 200003: {"max_distance": 0.4}, 200004: {"pan": 30}}
+        schools = [{"urn": urn, "name": f"School {urn}", "phase": "Primary"} for urn in years]
+        privacy = (Path(seo.__file__).parents[2] / "site/privacy.html").read_text(encoding="utf-8")
+        # Act
+        self.add_council(schools, {"primary": {str(urn): {"years": {"2026": y}} for urn, y in years.items()}})
+        # Assert
+        self.assertEqual([urn for urn in years if "/js/ads.js" in self.path(urn).read_text()], [200001, 200002, 200003])
+        self.assertEqual(privacy.count("that shows applications, offers or last distances") + privacy.count("that show applications, offers or last distances"), 2)
 
     def test_a_welsh_council_heading_has_neither_ofsted_nor_distances(self):
         # Act
