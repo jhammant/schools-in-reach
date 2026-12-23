@@ -347,3 +347,6 @@ svg.chart text { fill: var(--text-muted); font-size: 10px; }
 @media (max-width: 860px) {
   .home-about-cols { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* About, Contact and Privacy: the last line of every hand-written page. */
+.site-footer { border-top: 1px solid var(--border); margin-top: 32px; padding-top: 6px; font-size: 13px; }

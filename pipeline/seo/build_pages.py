@@ -38,7 +38,10 @@ HOUSE_OFFERS_PATHS = (Path(__file__).resolve().parents[1] / ".cache" / "house_of
 PROMO_SITE = "schoolsinreach"
 PROMO_TAGS = ("parents", "uk-households")
 PROMO_MIN_COUNCIL_SCHOOLS = 10  # smaller council pages are too thin to carry it
-LABS_FOOTER = '<p class="labs-links">More from Hammant Labs: <a href="https://www.termminder.com/">TermMinder</a> (school term dates) · <a href="https://www.binminder.co.uk/">BinMinder</a> (bin collection reminders) · <a href="https://my11plustutor.co.uk/">My 11+ Tutor</a> (free 11+ practice) · <a href="https://hammantlabs.com/">Hammant Labs</a></p>'
+# Who runs the site and how to reach them: the last lines of every page. The hand-written pages carry the
+# same TRUST_LINKS line; test_static_pages.py fails if one doesn't.
+TRUST_LINKS = '<p class="trust-links"><a href="/about.html">About</a> · <a href="/contact/">Contact</a> · <a href="/privacy.html">Privacy</a></p>'
+LABS_FOOTER = TRUST_LINKS + '<p class="labs-links">More from Hammant Labs: <a href="https://www.termminder.com/">TermMinder</a> (school term dates) · <a href="https://www.binminder.co.uk/">BinMinder</a> (bin collection reminders) · <a href="https://my11plustutor.co.uk/">My 11+ Tutor</a> (free 11+ practice) · <a href="https://hammantlabs.com/">Hammant Labs</a></p>'
 ELEVEN_PLUS_PRODUCT = "my11plustutor"  # My 11+ Tutor in the house offers feed
 # Selective (grammar) school pages in England: our own free practice app, labelled as ours.
 ELEVEN_PLUS_PRACTICE = ('<p class="note">Preparing for the 11+? <a href="https://my11plustutor.co.uk/">My 11+ Tutor</a>, '

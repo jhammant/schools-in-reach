@@ -30,6 +30,8 @@ server {
   # HTML must never be cached by browsers, or people keep seeing yesterday's page after a deploy.
   location ~* \.html$ { add_header Cache-Control "no-cache, must-revalidate"; }
   location = / { add_header Cache-Control "no-cache, must-revalidate"; try_files /index.html =404; }
+  # /contact/ is a folder; without this, /contact would answer with a redirect instead of the page.
+  location = /contact { add_header Cache-Control "no-cache, must-revalidate"; try_files /contact/index.html =404; }
   location /school/ { add_header Cache-Control "no-cache, must-revalidate"; try_files $uri $uri/ =404; }
   location /council/ { add_header Cache-Control "no-cache, must-revalidate"; try_files $uri $uri/ =404; }
   location / { try_files $uri $uri/ =404; }
