@@ -402,6 +402,9 @@ class WhoRunsItTest(unittest.TestCase):
         # ads.js fetches Google's script as the page opens, so nothing may promise that it waits.
         for promise in ("only after that choice", "first see Google's consent message", "only if you agree"):
             self.assertNotIn(promise, text)
+        # build_pages.py gives advert places only to school pages with offer figures, which are a minority.
+        self.assertNotIn("most school pages", text)
+        self.assertIn("school pages that show offer figures", text)
 
     def test_privacy_page_names_every_outside_service_the_pages_fetch_from(self):
         # Arrange: every address in the site's own code, and in the script that writes the Area tab's
