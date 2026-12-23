@@ -1,0 +1,58 @@
+{
+  "about": "England's national admissions dates for the September 2027 intake, read by pipeline/seo/admissions_season.py to put the season's dates into school and council page titles and descriptions. Each event shows from its 'from' date until its 'date' (inclusive), and never after. Every date was checked on 'checked' against the quoted sources. England only: Scotland, Wales and Northern Ireland run different processes (GOV.UK: 'The process is different if you live in Scotland, in Wales or in Northern Ireland.'). For the next intake, add a new file's worth of dates with fresh sources; never roll these forward by arithmetic.",
+  "nation": "England",
+  "entry_year": 2027,
+  "checked": "2026-12-10",
+  "general_rule": {
+    "text": "If either date falls on a weekend or a bank holiday, offers are sent the next working day.",
+    "source": "https://www.gov.uk/schools-admissions/how-to-apply"
+  },
+  "events": [
+    {
+      "key": "secondary_deadline",
+      "phase": "Secondary",
+      "from": "2026-09-01",
+      "date": "2026-10-31",
+      "sources": [
+        {"url": "https://www.gov.uk/schools-admissions/how-to-apply", "quote": "Applications usually open on 1 September. You must apply for a secondary school place by 31 October."},
+        {"url": "https://newcastle.gov.uk/services/schools-learning-and-childcare/apply-school-place/applying-transfer-places/key-dates", "quote": "31 October 2026 | Closing date for all applications to be received by the LA"},
+        {"url": "https://education.hackney.gov.uk/sites/default/files/document/secondary-admissions-guide-2027.pdf", "quote": "Saturday 31 October 2026 Closing date for on-time applications"}
+      ]
+    },
+    {
+      "key": "secondary_offers",
+      "phase": "Secondary",
+      "from": "2026-11-01",
+      "date": "2027-03-01",
+      "sources": [
+        {"url": "https://www.gov.uk/schools-admissions/how-to-apply", "quote": "Councils will send offers of school places for: ... secondary schools on 1 March"},
+        {"url": "https://assets.publishing.service.gov.uk/media/6af48884a4004bdbe54e5511/School_preference_collection_guide_2027_v1-0.pdf", "quote": "In 2027 the secondary national offer day falls on Monday 1 March"},
+        {"url": "https://newcastle.gov.uk/services/schools-learning-and-childcare/apply-school-place/applying-transfer-places/key-dates", "quote": "1 March 2027 | National offer day for transfer places"},
+        {"url": "https://education.hackney.gov.uk/sites/default/files/document/secondary-admissions-guide-2027.pdf", "quote": "Monday 1 March 2027 National Offer Day"}
+      ]
+    },
+    {
+      "key": "primary_deadline",
+      "phase": "Primary",
+      "from": "2026-09-01",
+      "date": "2027-01-15",
+      "sources": [
+        {"url": "https://www.gov.uk/schools-admissions/how-to-apply", "quote": "Applications open in September each year and close on 15 January."},
+        {"url": "https://newcastle.gov.uk/services/schools-learning-and-childcare/apply-school-place/applying-reception-places/key-dates", "quote": "15 January 2027 | Closing date for all application forms to be received by the LA"},
+        {"url": "https://education.hackney.gov.uk/sites/default/files/document/primary-admissions-guide-2027.pdf", "quote": "15 January 2027 Closing date for on-time applications"}
+      ]
+    },
+    {
+      "key": "primary_offers",
+      "phase": "Primary",
+      "from": "2027-01-16",
+      "date": "2027-04-16",
+      "sources": [
+        {"url": "https://www.gov.uk/schools-admissions/how-to-apply", "quote": "Councils will send offers of school places for: primary schools on 16 April"},
+        {"url": "https://assets.publishing.service.gov.uk/media/6af48884a4004bdbe54e5511/School_preference_collection_guide_2027_v1-0.pdf", "quote": "In 2027 the go live dates will be Monday March 1 for the secondary preference collection and Friday April 16 for the primary preference collection."},
+        {"url": "https://newcastle.gov.uk/services/schools-learning-and-childcare/apply-school-place/applying-reception-places/key-dates", "quote": "16 April 2027 | National offer day for places"},
+        {"url": "https://education.hackney.gov.uk/sites/default/files/document/primary-admissions-guide-2027.pdf", "quote": "16 April 2027 National Offer Day"}
+      ]
+    }
+  ]
+}

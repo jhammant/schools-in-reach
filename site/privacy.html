@@ -6,7 +6,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Privacy — Schools in Reach</title>
 <meta name="description" content="How Schools in Reach handles your information, in plain English: no accounts, what stays in your browser, which third parties see what, and your rights.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='44' fill='none' stroke='%232a78d6' stroke-width='10'/><circle cx='50' cy='50' r='14' fill='%232a78d6'/></svg>">
+<link rel="canonical" href="https://www.schoolsinreach.com/privacy.html">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Schools in Reach">
+<meta property="og:title" content="Privacy — Schools in Reach">
+<meta property="og:description" content="How Schools in Reach handles your information, in plain English: no accounts, what stays in your browser, which third parties see what, and your rights.">
+<meta property="og:url" content="https://www.schoolsinreach.com/privacy.html">
+<meta property="og:locale" content="en_GB">
+<meta property="og:image" content="https://www.schoolsinreach.com/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Schools in Reach: UK school admissions, catchments and your chances">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Privacy — Schools in Reach">
+<meta name="twitter:description" content="How Schools in Reach handles your information, in plain English: no accounts, what stays in your browser, which third parties see what, and your rights.">
+<meta name="twitter:image" content="https://www.schoolsinreach.com/og.png">
 <link rel="stylesheet" href="css/app.css">
 <style>
   body { display: block; }
@@ -29,8 +44,9 @@
   <h1>Privacy</h1>
   <p>Schools in Reach is a free guide for families choosing schools in England. This page explains, in plain English, what we do with your information and what we don't. Children may use this site, so we keep things deliberately simple and private.</p>
 
-  <h2>No accounts, no sign-up</h2>
-  <p>There are no user accounts and no login. We never ask for your name, your email address, your child's name, or your date of birth.</p>
+  <h2>No accounts</h2>
+  <p>There are no user accounts and no login. We never ask for your name, your child's name, or your date of birth.</p>
+  <p id="report-email">If you ask to be told when the “Your chances” report is ready, we store the email address you give and the time you gave it, and nothing else, in our own database on Amazon Web Services in London; we use it only to send you that one message, never share it or add it to our analytics, and delete it automatically by the end of January 2027.</p>
 
   <h2>What stays in your browser</h2>
   <p>Three small things are saved on your own device, in your browser's local storage, and never leave it:</p>
@@ -50,23 +66,20 @@
       <tr><td>Decline precise location</td><td>ipwho.is</td><td>Your internet connection's rough location, to make a broad guess at where you are</td></tr>
       <tr><td>Open the Area tab</td><td>data.police.uk</td><td>Approximate coordinates near your pin, to fetch local crime figures</td></tr>
       <tr><td>View the map</td><td>Our own tile server</td><td>Which map tiles you load; no third-party map company sees your activity</td></tr>
+      <tr><td>Read a results list or a school page</td><td>Google AdSense</td><td>Your IP address and the page you are on, to choose a non-personalised advert; cookies only if you agree in Google's consent message</td></tr>
     </tbody>
   </table>
   <p>If you search a postcode and decline precise location, we make a rough guess from your internet connection using ipwho.is. It's approximate — not your exact address.</p>
 
-  <h2>Advertising and analytics (only if enabled)</h2>
-  <p>By default this site shows no ads and runs no analytics. If the people who run this site later enable them, here's what that means:</p>
-  <ul>
-    <li><strong>Google AdSense</strong> may show small, clearly-labelled adverts, using <strong>non-personalised ads only</strong>. Non-personalised ads are chosen from the page's content rather than from any profile about you, and no personalised ad tracking is used.</li>
-    <li><strong>PostHog analytics</strong> may count visits in the background, set to run <strong>without cookies</strong> and with <strong>no personal data</strong>. It records only coarse things like the council area, school phase and roughly how a school is grouped — never your postcode, your coordinates, your child's details, or anything that identifies you.</li>
-  </ul>
-  <p>If either is switched on, it will also be covered by a consent message before it loads for UK and EEA visitors.</p>
+  <h2>Advertising and analytics</h2>
+  <p>This site counts page views with PostHog, set to run without cookies and without storing anything on your device; it records the page you opened, which of a few buttons you pressed (such as starting an estate-agent trial or emailing us about one), and coarse things such as the council area and school phase, never your postcode, your coordinates, your child's details or anything that identifies you.</p>
+  <p>From December 2026 the site shows small, labelled Google AdSense adverts: one under the results list and one at the foot of each school page. They are non-personalised: Google picks them from the page you are on, not from a profile of you. Visitors in the UK, EEA and Switzerland first see Google's consent message and choose whether Google may use cookies or similar storage for advertising; adverts load only after that choice. Google still sees your IP address and the page you are on when an advert loads, as any website you fetch something from would. To change your choice later, clear this site's cookies in your browser and Google's consent message will ask again. Google's own notice explains its part: <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">how Google uses information from sites that use its services</a>.</p>
 
   <h2>Children using the site</h2>
   <p>This site is a guide for parents and carers, but children may look around it too. There is nothing here to message them, no social features, and nothing that identifies who they are. We keep the data collected to an absolute minimum for everyone, children included.</p>
 
   <h2>Your rights under UK GDPR</h2>
-  <p>Because we hold no personal data about you, there is normally nothing to access, correct or delete. If you ever think we've collected something that identifies you, you have the right to ask about it and to ask us to delete it. You can contact us below.</p>
+  <p>Unless you've left your email address for the report, we hold no personal data about you, so there is normally nothing to access, correct or delete. If you ever think we've collected something that identifies you, you have the right to ask about it and to ask us to delete it. You can contact us below.</p>
 
   <h2>Contact</h2>
   <p>Questions about privacy? Email <span id="contact-email">coming soon</span> and we'll get back to you.</p>

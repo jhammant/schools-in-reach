@@ -1,3 +1,4 @@
+import { hasClosed } from "./deadlines.js";
 import { store } from "./util.js";
 
 const CSS = "css/welcome.css";
@@ -14,12 +15,12 @@ function injectCss() {
 const fmtDate = (d) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 /** The next application deadline from today: secondary (31 Oct) or Reception (15 Jan), whichever comes first. */
-function nextDeadline(today) {
+export function nextDeadline(today) {
   const y = today.getFullYear();
-  const sec = today <= new Date(y, 9, 31)
+  const sec = !hasClosed(new Date(y, 9, 31), today)
     ? { phase: "secondary", entryYear: y + 1, date: new Date(y, 9, 31) }
     : { phase: "secondary", entryYear: y + 2, date: new Date(y + 1, 9, 31) };
-  const rec = today <= new Date(y, 0, 15)
+  const rec = !hasClosed(new Date(y, 0, 15), today)
     ? { phase: "reception", entryYear: y, date: new Date(y, 0, 15) }
     : { phase: "reception", entryYear: y + 1, date: new Date(y + 1, 0, 15) };
   return sec.date <= rec.date ? sec : rec;
@@ -71,7 +72,7 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
     <div class="welcome-card" role="document">
       <button type="button" class="welcome-close" aria-label="Close welcome" data-close>✕</button>
       ${ART}
-      <h1 class="welcome-title" id="welcome-title">Finding the right school, together</h1>
+      <h2 class="welcome-title" id="welcome-title">Finding the right school, together</h2>
       <p class="welcome-sub">See which schools could work for your family, how places were given out in past years, and what happens when — all in plain English.</p>
       <fieldset class="welcome-phase">
         <legend>Which school are you looking for?</legend>

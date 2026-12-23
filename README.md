@@ -109,7 +109,11 @@ The generated `site/data/` (about 400 MB) and the 3 GB basemap are not in this
 repository; the pipelines rebuild them. `pipeline/tiles/build.sh` builds the UK
 PMTiles basemap, which the live site serves from S3 behind CloudFront.
 
-Deployment is a container of nginx plus the static site: see `deploy/railway/`.
+Deployment is a container of nginx plus the static site: see `deploy/railway/`. `deploy.sh` ships the
+checkout it runs in, so it first fetches `origin/main` and stops if the checkout is missing any of
+it, or has uncommitted changes in `site/`, `pipeline/` or `deploy/`. `DEPLOY_ANY_CHECKOUT=1` skips
+that check, for an emergency or a deliberate rollback. School Money is a second container with its own
+`deploy/money/deploy.sh`, which makes the same check.
 
 ## Admissions data
 
@@ -173,14 +177,45 @@ a missing council register or malformed input fails the build. A school page abo
 Generated school and council pages optionally link to TermMinder using
 `pipeline/seo/crosslinks.json`. The map is read once per build; missing or invalid
 exports omit contextual links without affecting the school quality gate.
-Generated pages and `/agents/` share a small Hammant Labs footer and initialise
-cookieless pageview analytics through `site/js/page-analytics.js`. The agents page
+Generated pages and `/agents/` share a small Hammant Labs footer and, like the
+about, apply, primary-applications and FAQ pages, initialise cookieless pageview analytics through
+`site/js/page-analytics.js`. The agents page
 also records trial CTA and copy-button clicks without snippet or postcode data.
-The map homepage keeps its existing layout; embeds never initialise analytics
+The map homepage keeps its existing layout, with one static `<h1>` over the intro and a block of
+plain HTML under the map (what the site does, the September 2027 deadlines, a few council pages
+and the data sources) that reads without JavaScript; embeds never initialise analytics
 because their URLs carry postcodes.
+
+Every indexable page carries Open Graph and Twitter tags that point at one share image,
+`site/og.png` (1200×630). The generator copies the `og:image` it finds in
+`site/index.html` onto school and council pages, so changing it there changes it
+everywhere. `site/favicon.svg` and `site/favicon.ico` are the icons. The home page
+also describes the site as schema.org `WebSite` and `Organization`.
+
+Indexable school pages carry two empty, hidden ad placeholders (after the admissions
+section and above the sources footer) and load `site/js/ads.js`. Nothing is requested
+from Google and nothing is shown until `CONFIG.adsense.client` and the matching slot
+IDs (`schoolAfterAdmissions`, `schoolFooter`) are set in `site/js/config.js`; setting
+them needs no rebuild of the pages. Noindexed school pages and council pages carry none.
+
+Indexable school pages, and council pages listing at least 10 schools, also carry one
+house offer for another product by the same maker (TermMinder's term dates, or BinMinder's
+bin-day reminders), after the page's own facts and before the nearby-school links. It is
+plain static HTML: no script, no cookie, nothing sent anywhere, and it says who it is from
+rather than looking like an advert. A page that already links to TermMinder is offered
+BinMinder instead. The offers come from the shared feed at
+`https://hammantlabs.com/promo/offers.json` (jhammant/hammantlabs-sites, `promo/`):
+`deploy/railway/deploy.sh` saves the live feed to `pipeline/.cache/house_offers.json` with
+`pipeline/seo/refresh_house_offers.py`, and the build falls back to the committed
+`pipeline/seo/house_offers.json` when the refresh fails. `pipeline/seo/house_promo.py` is
+an unchanged copy of the feed's own picker. Clicks are counted by the links' UTM tags
+(`utm_source=schoolsinreach`) on the site the visitor arrives at.
 
 ```bash
 python3 -m unittest pipeline/seo/test_build_pages.py -v
+python3 -m unittest pipeline/seo/test_house_promo.py -v
+node site/js/ads.test.mjs
+python3 -m unittest pipeline/seo/test_static_pages.py -v   # the hand-written pages in site/
 python3 pipeline/seo/build_pages.py
 ```
 
@@ -190,13 +225,85 @@ use `--site-dir /path/to/site` (requires `index.html` and `data/england/las.json
 to deploy fewer than 10,000 school pages or an absent/incomplete sitemap. HTML is
 served with the existing no-cache policy; sitemap XML is cached for one hour.
 
+### Admissions season in titles and descriptions
+
+Parents search for the date that is due next, so school and council pages name it while it
+is current. `pipeline/seo/admissions_season.json` holds England's national dates for one
+intake (September 2027: secondary applications close 31 October 2026, Reception applications
+15 January 2027, secondary offers 1 March 2027, primary offers 16 April 2027), each with the
+official sources and quotes it was checked against. `pipeline/seo/admissions_season.py`
+switches the wording on and off by the build date: each date shows from its `from` date until
+the day itself, then disappears.
+
+Where it appears: English council pages (both phases), state primary schools that admit at
+Reception, and state secondary schools that admit at Year 7. The title gains the intake year
+(`… admissions 2027, catchment & Ofsted`, only when the whole school name still fits), the
+description opens with the date (`September 2027 entry: Reception applications close
+15 January 2027.`), and the page body says the same. Scotland, Wales and Northern Ireland,
+independent, special, alternative provision, nursery, junior, middle, upper, all-through,
+UTC, studio and 16-19 schools get no dates, because the national dates are not theirs.
+
+The pages are static, so the wording changes only when they are rebuilt: rebuild and deploy
+on 16 January, 2 March and 17 April 2027 to move to the next date. For the following intake,
+replace the file's dates with newly checked ones and their sources; never roll them forward
+by arithmetic. Without the file, pages carry no season wording.
+
+The hand-written pages (`index.html`, `primary.html`, `apply.html`) carry the wording for both
+sides of the Reception deadline, and `site/js/deadlines.js` shows the right one from the
+visitor's date: `data-before-close="2027-01-15"` up to the end of that day, `data-after-close`
+from the next. Their titles and descriptions, and the line in `llms.txt`, are static: change
+them in the 16 January deploy. The My plan timeline (`site/js/timeline.js`) works its dates out
+from today's and moves to the next intake on 1 September.
+
+### IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia)
+
+`pipeline/seo/indexnow.py` notifies IndexNow engines about both sites' pages. Set
+`INDEXNOW_KEY` (8–128 characters of letters, digits or `-`; for example
+`python3 -c "import secrets; print(secrets.token_hex(16))"`) in the environment of the
+deploy. Then:
+
+- `build_pages.py` writes `site/<key>.txt` and `build_money.py` writes `site_money/<key>.txt`,
+  each holding the key, and remove an old key's file. Git ignores both. A malformed key fails
+  the build before any page is replaced.
+- After `railway up`, both deploy scripts run `indexnow.py submit <live sitemap>`. It waits up
+  to `INDEXNOW_WAIT` seconds (default 1200) until the live site serves the key file and the
+  sitemap index that was just built, reads the live sitemap, and posts every page URL to
+  `api.indexnow.org` in batches of 10,000. A failed submission never fails the deploy.
+- School Money submits only when a page's HTML has changed since the last accepted submission. Its
+  sitemap dates are those of its newest data, not of the build, so its deploy also waits for the live
+  site to serve the new build's `data/pages.sha256` (`deploy/money/fingerprint.py`).
+- Without `INDEXNOW_KEY` no key file is written, and nothing is fetched or sent.
+
+```bash
+INDEXNOW_KEY=… python3 pipeline/seo/indexnow.py submit https://money.schoolsinreach.com/sitemap.xml --dry-run
+python3 -m unittest pipeline/seo/test_indexnow.py pipeline/seo/test_admissions_season.py -v
+```
+
+A 200 or 202 means the engines were told, not that the pages are indexed. Adding the sites in
+Bing Webmaster Tools shows what IndexNow received.
+
 ## Estate-agent widget
 
 `/agents/` describes the £29 per branch/month widget, the 30-day free trial and the founding offer (code FOUNDING: £19 per branch for 12 months, first 20 agencies).
 Set `CONFIG.agents.checkoutUrl` in `site/js/config.js` to your HTTPS checkout URL
-when ready (`contactEmail` is reserved for operator contact). Until then, sign-up
-buttons show “Coming soon”; the page and installation instructions work without JS.
+when ready. The same URL is written into the two trial buttons in
+`site/agents/index.html`, so checkout works without JavaScript;
+`pipeline/seo/test_widget.py` fails if the two drift apart. Emptying `checkoutUrl`
+makes the script show “Coming soon” instead.
+`CONFIG.agents.contactEmail` is empty by default, and the page then shows no contact
+line. Set it to a mailbox you read and “Questions before you start? Email …” appears
+under the pricing button. The page also tells buyers that their card statement will
+read ROLOZOLO LTD (the Stripe account's statement name); change that wording if the
+statement name changes.
 After checkout, email the branch its ID and snippet within one working day.
+
+For the side-projects tracker, `site/js/agents.js` also sends the funnel event names shared
+by all Hammant Labs sites: each trial button click sends `checkout` (as well as the older
+`agents_cta_click`), and the contact link, once a mailbox is set, sends `cta_click` with
+`offer: "agents-contact"`. They carry fixed values only (`product`, `page_type`, `plan`,
+`offer`), never the address or anything typed; `node site/js/page-analytics.test.mjs`
+checks this. A payment itself is not counted here: the Stripe payment link has no success
+page on this site.
 
 To enable a branch, add an entry to `site/agents.json`: a unique lowercase slug
 `id`, a `name`, bare hostnames in `domains` (no scheme, port or path), and `status`
@@ -229,3 +336,53 @@ python3 -m unittest discover -s pipeline/seo -p 'test_*.py'
 node site/js/embed-core.test.mjs
 node site/js/embed.integration.test.mjs
 ```
+
+## The "Your chances" report: demand test
+
+Before building a paid report, the map measures whether parents want one. After a postcode
+search, when the Primary switch (or all phases) is on and the home's council has published
+Reception cut-offs (23 London councils today), the results list shows "Get the full report,
+£9.99" under its summary. The button opens a short panel: the report is still being built,
+nothing is charged, and an email box asks to be told when it is ready. The offer
+switches itself off on 15 January 2027, the Reception closing date. Settings are
+`CONFIG.parentsReport` in `site/js/config.js`; the code is `site/js/report-offer.js`.
+
+**Switched off since 10 December 2026** (shown 53 times, clicked once in 30 days):
+`CONFIG.parentsReport.enabled` is `false`, so the panel never appears and no report event is
+sent. The endpoint, the privacy wording and the code are unchanged, and the deploy check skips
+the endpoint while the offer is off. To bring the panel back, set `enabled: true` in
+`site/js/config.js` (and flip the two "switched off" assertions in
+`site/js/report-offer.test.mjs` and `pipeline/seo/test_report_offer.py`), then deploy.
+
+Three PostHog events, through the site's existing cookieless setup, carry only `council_code`
+(the DfE council code) and `phase` (`primary` or `all`): `report_cta_shown` (once per council
+and phase per page load, the denominator), `report_cta_clicked` and `report_email_signup`.
+`report_email_signup_failed` adds a `reason`. No event carries a postcode, coordinates, the
+email address or anything about a child.
+
+Email addresses go to a small endpoint in `deploy/report-signups/`, hosted with
+hammantlabs-sites as its own Lambda and DynamoDB table in eu-west-2 (London). It stores the
+address and the time, nothing else; each row expires (DynamoDB TTL) on 20 January 2027 so all
+are gone by the end of January, as `site/privacy.html` says. It only accepts posts from the
+site's origin, limits each connection to five sign-ups in ten minutes, ignores bots that fill a
+hidden field and closes after 15 January 2027. `deploy/railway/deploy.sh` refuses to ship the
+site while `notifyUrl` is set and the endpoint isn't answering; empty `notifyUrl` to show the
+offer without the email box.
+
+```bash
+# Deploy (or update) the endpoint, then check it
+hlsite deploy deploy/report-signups --slug sir-report --kind pages
+python3 pipeline/seo/report_offer.py
+# Count and read the sign-ups (admin AWS profile)
+aws dynamodb query --region eu-west-2 --table-name hl-pages-sir-report \
+  --key-condition-expression "pk = :p" --expression-attribute-values '{":p":{"S":"chances-report"}}' --select COUNT
+aws dynamodb query --region eu-west-2 --table-name hl-pages-sir-report \
+  --key-condition-expression "pk = :p" --expression-attribute-values '{":p":{"S":"chances-report"}}' \
+  --projection-expression sk --output text
+# Tests
+node site/js/report-offer.test.mjs
+npm test --prefix deploy/report-signups
+python3 -m unittest pipeline/seo/test_report_offer.py -v
+```
+
+When the test is over, `hlsite rm sir-report --kind pages` deletes the endpoint and its table.

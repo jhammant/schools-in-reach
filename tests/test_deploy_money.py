@@ -1,5 +1,5 @@
-"""deploy/money: the pre-deploy site check (check_site.py) against temp dirs, the morning deploy script against a
-temp repo of stubs, and the nginx security headers.
+"""deploy/money: the pre-deploy site check (check_site.py) against temp dirs, the deploy scripts against temp repos of
+stubs, the page fingerprint (fingerprint.py) against a fake web, and the nginx security headers.
 
 The Content-Security-Policy is checked against what a fixture build actually loads: every external script, stylesheet
 and image in the built pages, the libraries the shipped scripts load on demand (PptxGenJS, mp4-muxer, qrcode), the
@@ -37,14 +37,14 @@ DEPLOY = ROOT / "deploy" / "money"
 ASSETS = ROOT / "pipeline" / "money" / "assets"
 
 
-def load_check_site():
-    spec = importlib.util.spec_from_file_location("check_site", DEPLOY / "check_site.py")
+def load_script(name):
+    spec = importlib.util.spec_from_file_location(name, DEPLOY / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-check_site = load_check_site()
+check_site, fingerprint = load_script("check_site"), load_script("fingerprint")
 
 
 def headers_conf():
@@ -598,6 +598,208 @@ if __name__ == "__main__":
         self.assertEqual((code, calls), (0, ["pta", "reverify", "tests", "other"]), log)
         self.assertTrue((cache / "last_deploy").exists())
         self.assertEqual({p.name: p.read_bytes() for p in self.cache.iterdir()}, before)
+
+
+class DeployCheckoutTest(unittest.TestCase):
+    """deploy.sh in a clone of a local origin; python3 (the build, the checks, IndexNow), tar, zstd and railway are stubs
+    that log their arguments to calls.log; python3 fails for the step named in the file `failing`."""
+
+    KEY = "0" * 32
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        stubs = self.root / "bin"
+        stubs.mkdir()
+        for name in ("python3", "tar", "zstd", "railway"):
+            (stubs / name).write_text(f'#!/bin/bash\necho "{name} $*" >>"{self.root}/calls.log"\n'
+                                      + {"zstd": 'for last; do :; done; echo site >"$last"\n',
+                                         "python3": f'[ "$(basename "$1") $2" != "$(cat "{self.root}/failing" 2>/dev/null)" ]\n'}.get(name, ""),
+                                      encoding="utf-8")
+            (stubs / name).chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("MONEY_", "GIT_", "INDEXNOW_", "DEPLOY_"))}
+        self.env = {**env, "PATH": f"{stubs}{os.pathsep}{env['PATH']}", "GIT_CONFIG_GLOBAL": os.devnull}
+        self.git(self.root, "init", "-q", "--bare", "-b", "main", "origin.git")
+        self.repo = self.clone("checkout")
+        for rel, text in {"site/index.html": "one", "pipeline/build.py": "one", "README.md": "one",
+                          ".gitignore": "site_money/\npipeline/.cache/\ndeploy/money/site.tar.zst\n"}.items():
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text(text, encoding="utf-8")
+        (self.repo / "deploy/money").mkdir(parents=True)
+        shutil.copy(DEPLOY / "deploy.sh", self.repo / "deploy/money/deploy.sh")
+        self.commit(self.repo)
+        self.git(self.repo, "push", "-q", "origin", "HEAD:main")
+
+    def git(self, folder, *args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org", *args], cwd=folder, env=self.env,
+                       check=True, capture_output=True, text=True)
+
+    def clone(self, name):
+        self.git(self.root, "clone", "-q", "origin.git", name)
+        return self.root / name
+
+    def commit(self, folder):
+        self.git(folder, "add", "-A")
+        self.git(folder, "commit", "-q", "-m", "change")
+
+    def main_moves_on(self):
+        """Someone else's change lands on main; the checkout has not fetched it."""
+        other = self.clone("other")
+        (other / "site/index.html").write_text("two", encoding="utf-8")
+        self.commit(other)
+        self.git(other, "push", "-q", "origin", "HEAD:main")
+
+    def deploy(self, **extra):
+        """One run: (exit code, its output, the stub calls)."""
+        calls = self.root / "calls.log"
+        calls.unlink(missing_ok=True)
+        done = subprocess.run(["/bin/bash", str(self.repo / "deploy/money/deploy.sh")], env={**self.env, **extra}, timeout=60,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return done.returncode, done.stdout, calls.read_text().splitlines() if calls.exists() else []
+
+    def assert_refused(self, message):
+        code, log, calls = self.deploy()
+        self.assertEqual((code, calls), (1, []), log)
+        self.assertIn(message, log)
+
+    def assert_deployed(self, **extra):
+        code, log, calls = self.deploy(**extra)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(sum(c.startswith("railway up") for c in calls), 1, calls)
+        return calls
+
+    def test_a_committed_branch_on_top_of_main_is_deployed_with_its_generated_files(self):
+        # Arrange
+        (self.repo / "site/index.html").write_text("newer", encoding="utf-8")
+        self.commit(self.repo)
+        (self.repo / "site_money").mkdir()
+        (self.repo / "site_money/index.html").write_text("built", encoding="utf-8")
+        # Act / Assert
+        self.assert_deployed()
+
+    def test_a_checkout_behind_main_is_refused_before_the_build(self):
+        # Arrange
+        self.main_moves_on()
+        # Act / Assert
+        self.assert_refused("missing 1 commit(s) from origin/main")
+
+    def test_uncommitted_changes_to_what_ships_are_refused(self):
+        for name in ("site/index.html", "pipeline/build.py", "deploy/money/new.conf"):
+            with self.subTest(file=name):
+                # Arrange
+                path = self.repo / name
+                before = path.read_text() if path.exists() else None
+                path.write_text("changed", encoding="utf-8")
+                # Act / Assert
+                self.assert_refused(name)
+                path.unlink() if before is None else path.write_text(before, encoding="utf-8")
+        (self.repo / "README.md").write_text("changed", encoding="utf-8")
+        self.assert_deployed()
+
+    def test_an_unreachable_origin_is_refused(self):
+        # Arrange
+        self.git(self.repo, "remote", "set-url", "origin", str(self.root / "gone.git"))
+        # Act / Assert
+        self.assert_refused("could not fetch origin/main")
+
+    def test_the_override_deploys_anyway(self):
+        # Arrange
+        self.main_moves_on()
+        (self.repo / "site/index.html").write_text("changed", encoding="utf-8")
+        # Act / Assert
+        self.assert_deployed(DEPLOY_ANY_CHECKOUT="1")
+
+    def built(self, pages):
+        """What the build and fingerprint.py would have left, had they not been stubs."""
+        (self.repo / "site_money/data").mkdir(parents=True, exist_ok=True)
+        (self.repo / "site_money/data/pages.sha256").write_text(pages, encoding="utf-8")
+        (self.repo / "pipeline/.cache/money").mkdir(parents=True, exist_ok=True)
+
+    def announced(self):
+        """Deploy with a key: did it submit to IndexNow?"""
+        return any("indexnow.py submit https://money.schoolsinreach.com/sitemap.xml" in c for c in self.assert_deployed(INDEXNOW_KEY=self.KEY))
+
+    def test_indexnow_hears_of_changed_pages_once_they_are_live_and_never_without_a_key(self):
+        # Arrange
+        self.built("first")
+        # Act
+        without, with_key = self.assert_deployed(), self.assert_deployed(INDEXNOW_KEY=self.KEY)
+        # Assert
+        steps = [" ".join(Path(w).name for w in c.split()[:3]) for c in with_key]
+        order = [steps.index(s) for s in ("python3 fingerprint.py write", "tar cf -", "railway up --detach",
+                                          "python3 fingerprint.py wait", "python3 indexnow.py submit")]
+        self.assertEqual(order, sorted(order))
+        self.assertFalse([c for c in without if "indexnow.py" in c or "fingerprint.py wait" in c])
+
+    def test_indexnow_is_not_told_again_until_a_page_changes(self):
+        # Arrange
+        self.built("first")
+        first, same = self.announced(), self.announced()
+        # Act
+        self.built("second")
+        # Assert
+        self.assertEqual((first, same, self.announced()), (True, False, True))
+
+    def test_a_submission_that_failed_is_tried_again_at_the_next_deploy(self):
+        for step in ("fingerprint.py wait", "indexnow.py submit"):
+            with self.subTest(failing=step):
+                # Arrange
+                self.built(f"before {step}")
+                (self.root / "failing").write_text(step, encoding="utf-8")
+                self.announced()   # the deploy itself succeeds
+                (self.root / "failing").unlink()
+                # Act / Assert
+                self.assertTrue(self.announced())
+
+
+class FingerprintTest(unittest.TestCase):
+    PAGE = '<link href="/assets/site.css?v={}"><p>{}</p>'
+
+    def site(self, words="first", version="0" * 10, name="about"):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        site = Path(tmp.name)
+        (site / "data").mkdir()
+        (site / name).mkdir()
+        (site / name / "index.html").write_text(self.PAGE.format(version, words), encoding="utf-8")
+        return site
+
+    def test_only_a_page_s_words_or_address_change_it(self):
+        # Arrange
+        first = fingerprint.fingerprint(self.site())
+        # Act / Assert
+        self.assertEqual(fingerprint.fingerprint(self.site(version="a" * 10)), first)
+        self.assertNotEqual(fingerprint.fingerprint(self.site(words="second")), first)
+        self.assertNotEqual(fingerprint.fingerprint(self.site(name="contact")), first)
+
+    def test_write_leaves_it_where_the_live_site_serves_it(self):
+        # Arrange
+        site = self.site()
+        # Act
+        code = fingerprint.main(["write", str(site)])
+        # Assert
+        self.assertEqual(code, 0)
+        self.assertEqual((site / urlsplit(fingerprint.LIVE).path.lstrip("/")).read_text().strip(), fingerprint.fingerprint(site))
+
+    def test_waiting_ends_when_the_new_build_is_live_or_the_time_is_up(self):
+        # Arrange: the first deploy ever (nothing there), the previous build, then the new one
+        for seconds, expected in ((60, True), (30, False), (0, False)):
+            with self.subTest(seconds=seconds):
+                answers, now = iter([OSError("404"), "old\n", "new\n"]), [0]
+
+                def fetch(url):
+                    answer = next(answers)
+                    if isinstance(answer, Exception):
+                        raise answer
+                    return answer
+
+                def sleep(interval):
+                    now[0] += interval
+                # Act
+                live = fingerprint.wait_until_live("new", seconds, fetch=fetch, sleep=sleep, clock=lambda: now[0])
+                # Assert
+                self.assertEqual(live, expected)
 
 
 class NginxHeadersTest(unittest.TestCase):

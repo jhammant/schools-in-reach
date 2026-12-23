@@ -1,8 +1,10 @@
 """Offline fixture tests for the School Money site build. Never reads or alters the real school data."""
 from collections import Counter
+from datetime import date, datetime
 from html.parser import HTMLParser
 import json
 import math
+import os
 from pathlib import Path
 import re
 import statistics
@@ -11,6 +13,7 @@ import tempfile
 import time
 import types
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 from pipeline.money import build_money
@@ -380,6 +383,63 @@ class BuildMoneyTest(unittest.TestCase):
         missing = (self.out / "404.html").read_text(encoding="utf-8")
         self.assertIn("Page not found", missing)
         self.assertIn("noindex", missing)
+
+    def date_inputs(self, register="2026-09-18T18:32:02+00:00", pta="2026-11-15", history="2026-11-07"):
+        """Stamp the fixture's inputs as the pipelines do; the finance history carries no date, so its file time is used."""
+        for path, stamp in ((self.site / "data/la/204/schools.json", register), (self.pta, pta)):
+            path.write_text(json.dumps(dict(json.loads(path.read_text(encoding="utf-8")), generated=stamp)), encoding="utf-8")
+        noon = datetime.fromisoformat(f"{history}T12:00").timestamp()
+        os.utime(self.history, (noon, noon))
+
+    def build_on(self, day, **kw):
+        """Build as if today were `day`: (every page's HTML, every sitemap date)."""
+        with mock.patch.object(build_money, "date", wraps=date) as clock:
+            clock.today.return_value = date.fromisoformat(day)
+            self.build(**kw)
+        pages = {str(p.relative_to(self.out)): p.read_text(encoding="utf-8") for p in self.out.rglob("*.html")}
+        maps = [self.out / "sitemap.xml", *(self.out / "sitemaps").iterdir()]
+        return pages, {n.text for m in maps for n in ET.parse(m).getroot().iter(f"{{{build_money.NS}}}lastmod")}
+
+    def test_a_rebuild_of_the_same_data_on_another_day_changes_no_page_and_no_sitemap_date(self):
+        # Arrange
+        self.date_inputs()
+        # Act
+        monday, tuesday = self.build_on("2026-12-21"), self.build_on("2026-12-22")
+        # Assert
+        self.assertEqual(monday[1], {"2026-11-15"})
+        self.assertEqual(tuesday, monday)
+
+    def test_the_sitemap_date_is_that_of_the_newest_input(self):
+        # Arrange
+        accounts = Path(self.tmp.name) / "accounts.json"
+        accounts.write_text(json.dumps({"spot_check": {"n": 10, "wrong": 0}, "1234567": {
+            "extracted": True, "facts": {}, "extracted_at": "2026-11-19",
+            "source_url": f"https://{build_money.pta_accounts_view.REGISTER_HOST}/1234567"}}), encoding="utf-8")
+        for expected, inputs, kw in (("2026-11-19", {}, {"pta_accounts_path": accounts}), ("2026-12-01", {"register": "2026-12-01"}, {}),
+                                     ("2026-12-02", {"pta": "2026-12-02"}, {}), ("2026-12-03", {"history": "2026-12-03"}, {})):
+            with self.subTest(newest=expected):
+                self.date_inputs(**inputs)
+                # Act / Assert
+                self.assertEqual(self.build_on("2026-12-22", **kw)[1], {expected})
+
+    def test_indexnow_key_file_only_with_a_key(self):
+        # Arrange
+        key = "0123456789abcdef0123456789abcdef"
+        env = {k: v for k, v in os.environ.items() if k != "INDEXNOW_KEY"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            # Act
+            self.build()
+            without = sorted(p.name for p in self.out.glob("*.txt"))
+            with mock.patch.dict(os.environ, {"INDEXNOW_KEY": key}):
+                self.build()
+        # Assert: deploy/money/deploy.sh submits the sitemap with this key once the deploy serves the file.
+        self.assertEqual(without, ["robots.txt"])
+        self.assertEqual((self.out / f"{key}.txt").read_text(encoding="utf-8"), key)
+
+    def test_a_malformed_indexnow_key_fails_the_build(self):
+        # Arrange / Act / Assert
+        with mock.patch.dict(os.environ, {"INDEXNOW_KEY": "not a key"}), self.assertRaises(ValueError):
+            self.build()
 
     def test_about_has_sources_licences_deflator_and_ifs(self):
         self.build()

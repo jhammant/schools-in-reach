@@ -52,7 +52,8 @@ import xml.etree.ElementTree as ET
 
 from pipeline.money import charts, fundraising, pta_accounts_view, status as health
 from pipeline.money.charts import STATUS_LABELS, STATUS_ORDER, badge, esc, money
-from pipeline.seo.build_pages import NS, HeadMetadata, closed, shorten, slug, table
+from pipeline.seo.build_pages import NS, HeadMetadata, closed, data_date, shorten, slug, table
+from pipeline.seo import indexnow
 
 try:
     from pipeline.money import site as shell
@@ -2625,14 +2626,23 @@ def write_urlset(path, entries, base=BASE_MONEY, index=False):
     ET.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
 
 
-def write_sitemaps(out, urls, today, limit=45_000):
+def newest_data_date(data, history_path, pta_doc, accounts):
+    """The date of the newest input, for the sitemap: rebuilding the same data must not claim that every page changed.
+    The finance history carries no date of its own, so the day its file was written stands for it."""
+    docs = [json.loads(p.read_text(encoding="utf-8")) for p in (data / "england/las.json", *data.glob("la/*/schools.json"))]
+    undated = {"accounts": max((str(a.get("extracted_at") or "") for a in accounts.values()), default=""),
+               "history": date.fromtimestamp(Path(history_path).stat().st_mtime).isoformat()}
+    return data_date(*docs, pta_doc, {"generated": undated})
+
+
+def write_sitemaps(out, urls, updated, limit=45_000):
     """sitemap.xml as an index over /sitemaps/pages-N.xml chunks (each under the 50k-loc limit)."""
     maps = []
     for start in range(0, max(len(urls), 1), limit):
         chunk = urls[start:start + limit]
         where = f"/sitemaps/pages-{start // limit + 1}.xml"
         write_urlset(out / where.lstrip("/"), chunk)
-        maps.append((where, today))
+        maps.append((where, updated))
     write_urlset(out / "sitemap.xml", maps, index=True)
 
 
@@ -2641,6 +2651,7 @@ def write_sitemaps(out, urls, today, limit=45_000):
 def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "pipeline/money/data/la_dsg.json",
           pta_accounts_path=None):
     started = time.perf_counter()
+    indexnow.key_from_env()  # a malformed INDEXNOW_KEY fails before the long build, not at the end
     site = Path(site).resolve()
     out = Path(out) if out else ROOT / "site_money"
     if out.is_symlink():  # before resolving: resolve() would follow the link and the old tree would be deleted
@@ -2654,7 +2665,7 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
     pta_doc = json.loads(pta_path.read_text(encoding="utf-8")) if pta_path and pta_path.exists() else {}
     accounts = pta_accounts_view.load(pta_accounts_path)
     data_root = site / "data"
-    today = date.today().isoformat()
+    updated = newest_data_date(data_root, history_path, pta_doc, accounts)
     built, areas_error = build_area_doc(schools, pta_doc, dsg, data_root)
     fundraising_doc = fundraising.build_data(schools, built)
     add_nearby_fundraising(schools)
@@ -2691,7 +2702,7 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
             for path, html in pages:
                 write(path, html)
                 if indexable:
-                    urls.append((path, today))
+                    urls.append((path, updated))
 
         trusts = trusts_of(schools)
         trust_path = {name: items[0]["trust_path"] for name, items in trusts.items()}
@@ -2712,14 +2723,14 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
         # National, England and regions
         if dashboards:
             write("/", render_home(schools, metadata, built.get("england")))
-            urls.append(("/", today))
+            urls.append(("/", updated))
             dashboard("/england/", [("School Money", "/"), ("England", "/england/")],
                       area_pages.render_area("england", "england", built.get("england"), schools, actx))
             write("/areas/", region_index(built.get("regions") or {}, metadata))
-            urls.append(("/areas/", today))
+            urls.append(("/areas/", updated))
         else:
             write("/", render_national(councils, schools, metadata, dsg))
-            urls.append(("/", today))
+            urls.append(("/", updated))
         for name, cs in regions.items():
             path = f"/areas/{slug(name)}/"
             region = (built.get("regions") or {}).get(name) if dashboards else None
@@ -2728,7 +2739,7 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
                           area_pages.render_area("region", name, region, [i for c in cs for i in c["schools"]], actx))
             else:
                 write(path, render_region(name, path, cs, metadata))
-                urls.append((path, today))
+                urls.append((path, updated))
 
         # Councils
         council_areas = {}
@@ -2758,7 +2769,7 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
             if item["status"]:
                 series_docs[item["urn"]] = doc
                 if indexable:
-                    urls.append((item["path"], today))
+                    urls.append((item["path"], updated))
 
         # Trusts
         trust_areas = {}
@@ -2798,7 +2809,7 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
             dashboard("/ptfa/", [("School Money", "/"), ("PTFA", "/ptfa/")], area_pages.render_ptfa(built, schools, actx))
         write("/compare/", render_compare(metadata))
         write("/about/", render_about(metadata, dsg, ifs))
-        urls += [("/compare/", today), ("/about/", today)]
+        urls += [("/compare/", updated), ("/about/", updated)]
 
         # Data for the app
         data = stage / "data"
@@ -2831,16 +2842,18 @@ def build(site, history_path, links_path, pta_path, out=None, dsg_path=ROOT / "p
 
         # Extensions (map, deck, Wrapped, guides), then stubs for whatever no page has claimed
         env = {"out": stage, "write": write, "page": _shell().page, "items": schools, "areas": areas_for_extensions(built, docs),
-               "today": today, "og_image": getattr(metadata, "image", None) or None}
+               "today": date.today().isoformat(), "og_image": getattr(metadata, "image", None) or None}
         for path, indexable in run_extensions(env, skipped):
             if indexable:
-                urls.append((path, today))
+                urls.append((path, updated))
         for path, title, text, links in STUBS:
             if path not in written:
                 write(path, render_stub(path, title, text, links, metadata))
         (stage / "404.html").write_text(versioned(render_404(metadata), versions), encoding="utf-8")
         (stage / "robots.txt").write_text(f"User-agent: *\nAllow: /\nDisallow: /data/\nSitemap: {BASE_MONEY}/sitemap.xml\n", encoding="utf-8")
-        write_sitemaps(stage, urls, today)
+        # IndexNow's key file when INDEXNOW_KEY is set; deploy/money/deploy.sh submits the sitemap after deploying.
+        indexnow.write_key_file(stage)
+        write_sitemaps(stage, urls, updated)
         if out.is_symlink():
             raise ValueError(f"Refusing to replace symlink: {out}")
         if out.exists():
