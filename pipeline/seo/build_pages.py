@@ -30,6 +30,8 @@ import indexnow  # noqa: E402  (the IndexNow key file; the key comes from INDEXN
 BASE = "https://www.schoolsinreach.com"
 BASE_MONEY = "https://money.schoolsinreach.com"  # the standalone School Money site (pipeline/money/build_money.py)
 CROSSLINKS_PATH = Path(__file__).with_name("crosslinks.json")
+# Notes that only quote a council table's row and headings run together, written out for parents from the table itself.
+TABLE_NOTES = {n["note"]: n["text"] for n in json.loads(Path(__file__).with_name("table_notes.json").read_text(encoding="utf-8"))["notes"]}
 # The house promo slot: one offer for another product by the same maker (TermMinder, BinMinder
 # reminders), from the shared feed at https://hammantlabs.com/promo/offers.json. deploy.sh saves
 # the live feed to the cache first (refresh_house_offers.py); the committed snapshot is the fallback.
@@ -321,13 +323,15 @@ NOTE_WORDING = [(re.compile(pattern), text) for pattern, text in (
      "From its name and voluntary-aided status, this looks like a school that puts faith before distance. The figures do not give its own order of criteria."),
     (r"Only the cut-off \(last-offered\) distance is published for \w+ schools on this page; applications, PAN and admission-criteria breakdowns are not published here\.",
      "The council page we used gives only the last distance offered, not places (PAN), applications or how places were shared between the admission rules."),
-    (r"is not stated on these pages", "is not stated on the council’s pages"),
+    (r"is not stated on these pages", "is not stated on the council pages we used"),
     (r"\"Not applicable\" is left as an unknown cut-off \(not assumed to mean every applicant was offered a place\)",
      "Where the council’s page says “Not applicable”, we show no distance rather than “all offered”"),
     (r"are also not parsed here", "are not loaded here either"),
     (r"not parsed here", "not loaded here"),
     (r"so this is not recorded as all_offered", "so we do not show it as “all offered”"),
-    (r"Published (?:criteria )?breakdown \(not machine-labelled.*", "The council’s own table also shows how many places went under each admission rule."),
+    # A table with no entry in table_notes.json: keep its figures and headings, they say whom the distance is for.
+    (r"Published (?:criteria )?breakdown \(not machine-labelled[^)]*\): (.*?) -- headed: (.*)",
+     r"The council’s table shares the places out by admission rule, and a distance in it may be for one group only. Its figures, in order: \1. Its headings start: \2. Read the council’s table before you rely on the distance."),
     (r"This record's max_distance is", "The distance shown is"),
     (r"\(used for max_distance\)", "(the one we show)"),
     (r"is used for max_distance here; the other two are recorded in notes", "is shown as the last distance offered here"),
@@ -341,6 +345,8 @@ NOTE_WORDING = [(re.compile(pattern), text) for pattern, text in (
 
 def reader_note(text):
     """A note from the data as the page shows it; the data itself is left alone."""
+    if text in TABLE_NOTES:
+        return TABLE_NOTES[text]
     for pattern, wording in NOTE_WORDING:
         text = pattern.sub(wording, text)
     return text

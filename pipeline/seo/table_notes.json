@@ -1,0 +1,102 @@
+{
+  "about": "Plain wording for notes that only quote a council table's row and headings run together. build_pages.py shows 'text' where a record's note is exactly 'note'; any other note of that kind keeps its published figures and headings. Each text was written from the table itself, not from the shortened headings in the note. When the data gets a new year, write a new entry from the new table; never carry one forward.",
+  "source": {
+    "title": "Wandsworth Council: How places were allocated for primary schools 2026",
+    "url": "https://www.wandsworth.gov.uk/media/4q2f3jqt/how_places_were_allocated_for_primary_schools_2026.pdf",
+    "licence": "Open Government Licence v3.0",
+    "checked": "2026-12-23"
+  },
+  "notes": [
+    {
+      "school": "Beatrix Potter",
+      "urn": "100997",
+      "entry_year": 2026,
+      "note": "Published criteria breakdown (not machine-labelled): <5 | 29 | 15 | <5 -- headed: Admission Exceptional Children with Children Children living",
+      "text": "How the 60 places for 2026 were shared, from the council’s table: exceptional medical or social need, fewer than 5; children with a brother or sister at the school, 29; children living in the school’s Priority Area 1, 15; Priority Area 2, fewer than 5; then other children living outside the priority areas, by distance. The 0.36 miles is for that last group only: it is not the limit for a child inside a priority area."
+    },
+    {
+      "school": "Floreat Wandsworth",
+      "urn": "140423",
+      "entry_year": 2026,
+      "note": "Published criteria breakdown (not machine-labelled): <5 | 19 | <5 -- headed: Admission Looked After Children with Children of Staff",
+      "text": "How the 60 places for 2026 were shared, from the council’s table: looked-after children (in care), fewer than 5; children with a brother or sister at the school, 19; children of staff, fewer than 5; then other children, by distance. The 0.26 miles is for that last group only."
+    },
+    {
+      "school": "Franciscan",
+      "urn": "146191",
+      "entry_year": 2026,
+      "note": "Published criteria breakdown (not machine-labelled): 17 | 7 -- headed: Admission Children with Siblings at Children living within",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: children with a brother or sister at the school, 17; children living in the school’s Priority Area, 7; then other children living outside the priority areas, by distance. The 0.67 miles is for that last group only: it is not the limit for a child inside the priority area."
+    },
+    {
+      "school": "Gatton",
+      "urn": "134041",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 90 80 8 497m -- headed: Faith Places (up to 80 Open Places (up to 10 places) places) Admission Children whose families Children with siblings at the Furthest Distance Offered Number worship at, and are active in school under Proximity Criterion on the life of, Balham Mosque",
+      "text": "How the 90 places for 2026 were shared, from the council’s table: faith places (up to 80), for children whose families worship at, and are active in the life of, Balham Mosque or Tooting Islamic Centre, 80; open places (up to 10), children with a brother or sister at the school, 8, then other children, by distance. The 0.31 miles is for that last group only, not for the faith places."
+    },
+    {
+      "school": "Holy Ghost",
+      "urn": "101036",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 30 18 11 838m -- headed: Admission Baptised Catholic Children Baptised Catholic Children Other Baptised Catholic Number of practising Catholic of practising Catholic Children of practising families and who have families living in the parish Catholic families. (Furthest sibli",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: baptised Catholic children of practising Catholic families with a brother or sister at the school, 18; baptised Catholic children of practising Catholic families living in the parish of The Holy Ghost Church, Balham, or of St Vincent de Paul, Battersea, 11; then other baptised Catholic children of practising Catholic families. The 0.52 miles is for that last group only."
+    },
+    {
+      "school": "Hotham",
+      "urn": "101013",
+      "entry_year": 2026,
+      "note": "Published criteria breakdown (not machine-labelled): <5 | <5 | 24 -- headed: Admission Looked After Exceptional Children with",
+      "text": "How the 60 places for 2026 were shared, from the council’s table: looked-after children (in care), fewer than 5; exceptional medical or social need, fewer than 5; children with a brother or sister at the school, 24; then other children, by distance. The 0.55 miles is for that last group only."
+    },
+    {
+      "school": "Our Lady Queen of Heaven",
+      "urn": "101051",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 30 17 6 <5 <5 270m -- headed: Admission Baptised Other baptised Children Children who Children of Number Catholic Catholic enrolled in the are members of families who are Children from children. catechumenate Eastern members of practising Christian other Christian Catholic church",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: baptised Catholic children from practising Catholic families, 17; other baptised Catholic children, 6; children enrolled in the catechumenate (preparing for baptism), fewer than 5; members of Eastern Christian churches, fewer than 5; then children of families in other Christian denominations with a brother or sister at the school. The 0.17 miles is for that last group only."
+    },
+    {
+      "school": "Our Lady of Victories",
+      "urn": "101037",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 30 10 10 <5 7 <5 -- headed: Admission Baptised Other baptised Children of Other children Other children Number Catholic Catholic other faiths resident in Children from Children Parish of Our practising Lady of Pity and Catholic St Simon Stock families.",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: baptised Catholic children from practising Catholic families, 10; other baptised Catholic children, 10; children of other faiths, fewer than 5; other children living in the Parish of Our Lady of Pity and St Simon Stock, 7; other children, fewer than 5. The table gives no distance for this school."
+    },
+    {
+      "school": "Penwortham",
+      "urn": "101016",
+      "entry_year": 2026,
+      "note": "Published criteria breakdown (not machine-labelled): <5 | 33 | 43 -- headed: Admission Looked After Children with Other Children",
+      "text": "How the 90 places for 2026 were shared, from the council’s table: looked-after children (in care), fewer than 5; children with a brother or sister at the school, 33; other children living in the school’s Priority Area, 43; then other children, by distance. The 0.53 miles is for that last group only: it is not the limit for a child inside the priority area."
+    },
+    {
+      "school": "St Anselm’s",
+      "urn": "101052",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 30 14 14 987m -- headed: Admission Baptised Catholic children Other baptised Catholic Baptised Catholic children Number with a parent who is a children with a parent who is with a parent who is a practising Catholic and has a practising Catholic living practising Catholic. a",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: baptised Catholic children with a practising Catholic parent and a brother or sister at the school, 14; other baptised Catholic children with a practising Catholic parent, living in the Parish of St Anselm’s, 14; then baptised Catholic children with a practising Catholic parent. The 0.61 miles is for that last group only."
+    },
+    {
+      "school": "St Faith’s",
+      "urn": "101043",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 30 All offered (9) <5 5 414m -- headed: Foundation Places Open Places (up to 15) (up to 15) Admission Foundation Places Looked After Children with Other children. Number Children Siblings at the Furthest Distance School. Offered on 16 April (in metres)",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: foundation places (up to 15), all applicants offered a place, 9; open places (up to 15), looked-after children (in care), fewer than 5, children with a brother or sister at the school, 5, then other children, by distance. The 0.26 miles is for that last group only, not for the foundation places."
+    },
+    {
+      "school": "St Mary’s, Putney",
+      "urn": "101046",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 30 All offered (9) 10 311m -- headed: Foundation Places (up to 20) Open Places (up to 10) Admission Foundation Places Children with Siblings at Other children. Furthest Number the School. Distance Offered on 16 April (in metres)",
+      "text": "How the 30 places for 2026 were shared, from the council’s table: foundation places (up to 20), all applicants offered a place, 9; open places (up to 10), children with a brother or sister at the school, 10, then other children, by distance. The 0.19 miles is for that last group only, not for the foundation places."
+    },
+    {
+      "school": "St Michael’s",
+      "urn": "101049",
+      "entry_year": 2026,
+      "note": "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 60 All offered (32) 16 412m -- headed: Foundation Places Open Places (up to 20) (up to 40) Admission Foundation Places Children living within the Other children living Number priority area with a sibling within priority area. at the school Furthest Distance Offered on 16 April (in metres)",
+      "text": "How the 60 places for 2026 were shared, from the council’s table: foundation places (up to 40), all applicants offered a place, 32; open places (up to 20), children living in the priority area with a brother or sister at the school, 16, then other children living in the priority area, by distance. The 0.26 miles is for that last group only, not for the foundation places."
+    }
+  ]
+}

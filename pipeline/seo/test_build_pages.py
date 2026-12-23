@@ -4,6 +4,7 @@ from datetime import date
 from html.parser import HTMLParser
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +14,10 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from pipeline.seo import build_pages as seo
+
+
+def table_notes():
+    return json.loads(Path(seo.__file__).with_name("table_notes.json").read_text())["notes"]
 
 
 class Page(HTMLParser):
@@ -144,6 +149,54 @@ class HelpersTest(unittest.TestCase):
         self.assertIn("The council page we used gives only the last distance offered", page)
         self.assertNotRegex(page, r"this page|\bhere\b")
         self.assertEqual(seo.reader_note("Offered to siblings first."), "Offered to siblings first.")
+
+    def test_a_distance_for_one_group_only_is_explained_on_the_page(self):
+        # Arrange: St Michael's, where 0.26 miles was the limit for one group and every foundation applicant got a place.
+        entry = next(n for n in table_notes() if n["urn"] == "101049")
+        record = {"years": {"2026": {"pan": 60, "max_distance": 0.256, "notes": [entry["note"]]}}}
+        council = {"name": "Wandsworth", "nation": "England"}
+        # Act
+        page = seo.admissions_html([("Reception", record)], council, {"primary": {"101049": record}}, {"type": "Voluntary aided school"})
+        # Assert
+        self.assertIn("0.26 mi", page)
+        self.assertIn("foundation places (up to 40), all applicants offered a place, 32", page)
+        self.assertIn("then other children living in the priority area, by distance. The 0.26 miles is for that last group only", page)
+        self.assertNotIn("headed", page)
+
+    def test_every_written_out_table_holds_all_the_published_figures(self):
+        # Arrange
+        entries = table_notes()
+        self.assertEqual(len({n["note"] for n in entries}), 13)
+        for entry in entries:
+            with self.subTest(school=entry["school"]):
+                row = re.search(r"\): (.*?) -- headed: ", entry["note"]).group(1)
+                metres = re.findall(r"(\d+)m\b", row)
+                counts = re.findall(r"<?\d+(?![\dm])", row)
+                # Act
+                shown = seo.reader_note(entry["note"])
+                # Assert: each count as often as the row has it, and the distance in miles.
+                words = shown.replace("fewer than 5", "<5")
+                for count in set(counts):
+                    self.assertGreaterEqual(len(re.findall(rf"(?<![<\d.]){count}(?![\d.]\d)", words)), counts.count(count), count)
+                for m in metres:
+                    self.assertIn(f"The {int(m) / 1609.344:.2f} miles is for that last group only", shown)
+                self.assertIn(f"for {entry['entry_year']} were shared", shown)
+
+    def test_a_table_nobody_has_written_out_keeps_its_figures_and_headings(self):
+        # Arrange
+        note = "Published breakdown (not machine-labelled -- faith/foundation-place criteria vary by school): 60 All offered (32) 16 412m -- headed: Foundation Places Other children living within priority area"
+        # Act
+        shown = seo.reader_note(note)
+        # Assert
+        self.assertIn("60 All offered (32) 16 412m", shown)
+        self.assertIn("Foundation Places Other children living within priority area", shown)
+        self.assertIn("may be for one group only", shown)
+
+    def test_what_two_pages_leave_out_is_not_said_of_the_whole_council(self):
+        # Act
+        shown = seo.reader_note("The method of measuring distance is not stated on these pages.")
+        # Assert
+        self.assertEqual(shown, "The method of measuring distance is not stated on the council pages we used.")
 
     def test_council_headings_promise_only_what_the_page_holds(self):
         self.assertIn("last distances offered", seo.council_heading("Oakshire", "England", 3))

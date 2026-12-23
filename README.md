@@ -125,7 +125,9 @@ per-school shape, with hand-checked values per borough recorded in the build rep
 Councils outside London are not done yet. School and council pages give one of three answers
 where a figure is missing: "Not loaded yet" (we have no record for the school), "Not in the
 figures we have" (a record without that figure) or "Not published" (the record's own notes say
-the council does not publish it). Contributions of a parser for your council are very welcome.
+the council does not publish it). Where a council's table gives a distance for one group of
+children only, `pipeline/seo/table_notes.json` says so in plain words, written from that table;
+a new year's table needs new entries. Contributions of a parser for your council are very welcome.
 
 ## Data sources and licensing
 
