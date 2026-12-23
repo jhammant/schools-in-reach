@@ -547,11 +547,15 @@ def council_not_loaded(council, doc):
 
 
 def admissions_link(council, doc):
-    """The council's own admissions page, where the data has an address for it."""
+    """The council's own admissions page, where the data has an address for it, or where its past figures came from.
+
+    Without figures, a source is only something the search read, perhaps an old policy with old deadlines:
+    it stays in the list of sources and is never offered as the council's admissions information."""
     url = next((safe_url(obj.get(k)) for obj in (council, doc) for k in ("admissions_url", "admissions_page", "url") if safe_url(obj.get(k))), "")
-    if not url:
+    recorded = any(rec.get("years") for records in admissions_records(doc).values() for _, rec in records)
+    if not url and recorded:
         url = next((safe_url(s.get("url")) for s in doc.get("sources", []) if re.search(r"admission|allocation|offer", str(s.get("title", "")), re.I) and safe_url(s.get("url"))), "")
-    label = "admissions information" + (" and published allocations" if any(admissions_records(doc).values()) else "")
+    label = "admissions information" + (" and published allocations" if recorded else "")
     return f'<p><a href="{esc(url)}">{esc(council["name"])} {label}</a></p>' if url else ""
 
 

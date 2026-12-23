@@ -461,6 +461,27 @@ class BuildTest(unittest.TestCase):
             self.assertIn("We have not loaded the number of places. The school or the council may publish it", page)
             self.assertNotIn("admissions figures and found none", page)
 
+    def test_an_old_policy_from_a_search_without_figures_is_a_source_and_not_the_admissions_link(self):
+        # Arrange: what the search read was one school's policy, two years old.
+        old = "https://council.example/admissions-policy-2023-24.pdf"
+        searched = {"primary": {}, "secondary": {}, "coverage": {"missing": "Searched; none published."},
+                    "sources": [{"title": "Oakshire Council: Elm Primary admissions policy", "url": old}]}
+        schools = [{"urn": 200001, "name": "Elm Primary", "phase": "Primary"}]
+        # Act
+        council = self.add_council(schools, searched)
+        school = self.path(200001).read_text()
+        own_page = self.add_council(schools, {**searched, "admissions_url": "https://council.example/admissions"})
+        with_figures = self.add_council(schools, {**searched, "primary": {"200001": {"years": {"2026": {"max_distance": 0.4}}}}})
+        # Assert
+        self.assertNotIn(old, council.split("<footer>")[0])
+        self.assertIn(old, council.split("<footer>")[1])
+        self.assertNotIn(old, school)
+        for page in (council, school):
+            self.assertNotIn("Oakshire admissions information", page)
+        self.assertIn('<a href="https://council.example/admissions">Oakshire admissions information</a>', own_page)
+        self.assertNotIn("Oakshire admissions information", with_figures)
+        self.assertIn(f'<a href="{old}">Oakshire admissions information and published allocations</a>', self.path(200001).read_text())
+
     def test_adverts_stand_beside_each_kind_of_figure_the_privacy_page_names(self):
         # Arrange: one kind of figure each; a number of places alone brings no advert.
         years = {200001: {"applications": 60}, 200002: {"total_offers": 30}, 200003: {"max_distance": 0.4}, 200004: {"pan": 30}}
