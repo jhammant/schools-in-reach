@@ -1,5 +1,6 @@
 """Tests for the PTA website crawler; fixture HTML, a fake transport and a fake clock only, every real network open raises."""
 import contextlib
+import http.server
 import io
 import json
 import os
@@ -713,6 +714,60 @@ class CrawlTest(NoNetworkTest):
         self.assertEqual(seen[0], ("https://school.example/", pta_crawl.USER_AGENT, 10))
         self.assertEqual(got, (200, "https://school.example/", "<p>Our PTA</p>"))
         self.assertEqual(moved, (301, "https://school.example/new", ""))
+
+
+class PrivateAddressTest(unittest.TestCase):
+    """The real transport against a server on this computer, which stands for anything on a private network."""
+
+    def setUp(self):
+        self.asked = asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<p>Private</p>")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.inner = f"127.0.0.1:{server.server_port}/inner"
+
+    def test_a_school_site_redirecting_to_a_private_address_is_an_error_and_nothing_is_asked(self):
+        for scheme in ("http", "https"):
+            with self.subTest(scheme=scheme):
+                # Arrange
+                def web(url, headers, timeout, verify=True, target=f"{scheme}://{self.inner}"):
+                    if "school.example" in url:
+                        return (404, url, "") if url.endswith("/robots.txt") else (302, target, "")
+                    return pta_crawl.http_get(url, headers, timeout, verify)
+                # Act
+                got = pta_crawl.Fetcher(web).get("https://school.example/")
+                # Assert
+                self.assertEqual((got.status, got.err, got.html), ("error", "PrivateAddress", ""))
+                self.assertFalse(pta_crawl.transient(got))
+                self.assertEqual(self.asked, [])
+
+    def test_a_public_address_is_read_as_before(self):
+        # Arrange
+        with mock.patch.object(pta_crawl, "_is_public", return_value=True):
+            # Act
+            got = pta_crawl.http_get(f"http://{self.inner}", {"User-Agent": "x"}, 5)
+        # Assert
+        self.assertEqual((got[0], got[2], self.asked), (200, "<p>Private</p>", ["/inner"]))
+
+    def test_which_addresses_are_public(self):
+        for address in ("8.8.8.8", "2a00:1450:4009:81f::200e", "::ffff:8.8.8.8"):
+            self.assertTrue(pta_crawl._is_public(address), address)
+        for address in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
+                        "224.0.0.1", "::1", "fe80::1%en0", "fd00::1", "::ffff:127.0.0.1"):
+            self.assertFalse(pta_crawl._is_public(address), address)
 
 
 class RobotsCacheTest(NoNetworkTest):
