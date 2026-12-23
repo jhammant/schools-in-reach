@@ -70,6 +70,70 @@ class HelpersTest(unittest.TestCase):
         self.assertFalse(seo.has_admissions({"years": {"2026": {"max_distance": None}}}))
         self.assertTrue(seo.has_admissions({"years": {"2026": {"total_offers": 0}}}))
 
+    def test_a_capacity_counts_for_indexing_but_is_not_offer_evidence(self):
+        # Arrange: each kind of figure alone, and whether it says anything about who got in.
+        cases = {"pan": ({"pan": 120}, False), "applications": ({"applications": 300}, True), "offers": ({"total_offers": 0}, True),
+                 "distance": ({"max_distance": 0.4}, True), "band": ({"max_distance": {"A": None, "B": 0.4}}, True),
+                 "all offered": ({"all_offered": True}, True), "notes": ({"notes": ["Nothing here."]}, False)}
+        for name, (year, evidence) in cases.items():
+            with self.subTest(figure=name):
+                record = {"years": {"2025": year, "2026": {"max_distance": None}}}
+                # Act / Assert
+                self.assertEqual(seo.has_offer_evidence(record), evidence)
+                self.assertEqual(seo.has_admissions(record), name != "notes")
+
+    def test_not_published_needs_a_note_that_says_so(self):
+        # Arrange: notes in the shapes the council parsers write, and the answer for a missing distance.
+        cases = {"No distance is published for this school: places were filled by lottery.": seo.NOT_PUBLISHED,
+                 "Published as N/A (F): faith school, no furthest distance published.": seo.NOT_PUBLISHED,
+                 "Faith school: the council does not publish a furthest distance for it.": seo.NOT_PUBLISHED,
+                 "Distance not published; the council directs enquiries to the school.": seo.NOT_PUBLISHED,
+                 "The council publishes no allocation figures for this school.": seo.NOT_PUBLISHED,
+                 "No applications or distance-of-last-offer outcome data is centrally published for this school.": seo.NOT_PUBLISHED,
+                 "Only the cut-off distance is published here; applications and PAN are not published here.": seo.NOT_IN_FIGURES,
+                 "The final places were allocated by lottery, so no distance cut-off applies.": seo.NOT_IN_FIGURES,
+                 "Siblings: not published for this school.": seo.NOT_IN_FIGURES}
+        for note, answer in cases.items():
+            with self.subTest(note=note):
+                # Act / Assert
+                self.assertEqual(seo.missing_figure({"notes": [note]}, "distance"), answer)
+        self.assertEqual(seo.missing_figure({}, "distance"), seo.NOT_IN_FIGURES)
+        # Each figure is judged on its own.
+        only_distance = {"notes": "Only the cut-off distance is published here; applications, PAN and breakdowns are not published here."}
+        self.assertEqual([seo.missing_figure(only_distance, k) for k in ("distance", "pan", "applications", "total_offers")],
+                         [seo.NOT_IN_FIGURES, seo.NOT_PUBLISHED, seo.NOT_PUBLISHED, seo.NOT_IN_FIGURES])
+
+    def test_a_missing_newest_year_is_named_when_an_older_year_has_a_distance(self):
+        # Arrange
+        record = {"years": {"2025": {"max_distance": 0.4}, "2026": {"notes": ["No distance is published for this school."]}}}
+        # Act / Assert
+        self.assertEqual(seo.missing_distance(record), "2026: not published")
+        self.assertEqual(seo.missing_distance({}), seo.NOT_LOADED)
+
+    def test_notes_for_the_parsers_are_reworded_for_readers(self):
+        # Arrange
+        notes = ["Only the published admission number is recorded (see module docstring).",
+                 "Priority goes to a named area: modelled here as catchment_then_distance.",
+                 "Criteria counts are published but are not parsed here.",
+                 "This record's max_distance is the larger distance offered.",
+                 "The school had no places left, so this is not recorded as all_offered.",
+                 "Published breakdown (not machine-labelled -- criteria vary by school): 30 14 -- headed: Admission Number"]
+        for note in notes:
+            with self.subTest(note=note):
+                # Act
+                shown = seo.reader_note(note)
+                # Assert
+                self.assertNotRegex(shown, r"docstring|parsed|machine|modelled|[a-z]_[a-z]")
+                self.assertTrue(shown.endswith("."))
+        self.assertEqual(seo.reader_note("Offered to siblings first."), "Offered to siblings first.")
+
+    def test_council_headings_promise_only_what_the_page_holds(self):
+        self.assertIn("last distances offered", seo.council_heading("Oakshire", "England", 3))
+        self.assertNotIn("distances", seo.council_heading("Oakshire", "England", 0))
+        for nation in ("Scotland", "Wales", "Northern Ireland"):
+            with self.subTest(nation=nation):
+                self.assertNotRegex(seo.council_heading("Oakshire", nation, 0), "Ofsted|distance|results")
+
     def test_date_uses_data_dates_not_clock(self):
         self.assertEqual(seo.data_date({"generated": "2026-09-17T12:00:00Z", "data_as_at": {"state": "2026-08-31"}}), "2026-09-17")
         self.assertEqual(seo.data_date({"data_as_at": "2026-08-31"}), "2026-08-31")
@@ -196,7 +260,7 @@ class BuildTest(unittest.TestCase):
                     self.assertIn(url, Page(path).links)
                 self.assertNotIn("nofollow", text)
 
-    def test_indexable_school_pages_carry_two_ad_placeholders(self):
+    def test_school_pages_with_offer_figures_carry_two_ad_placeholders(self):
         # Arrange
         after_admissions = seo.ad_slot("schoolAfterAdmissions")
         footer = seo.ad_slot("schoolFooter")
@@ -214,7 +278,7 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn("googlesyndication", text)
         self.assertNotIn("adsbygoogle", text)
 
-    def test_noindex_school_pages_and_council_pages_have_no_ad_placeholders(self):
+    def test_pages_without_offer_figures_and_council_pages_have_no_ad_placeholders(self):
         # Arrange
         paths = [self.path(100002), self.path(100005), self.site / "council/test-and-vale/index.html",
                  self.site / "council/index.html"]
@@ -225,6 +289,130 @@ class BuildTest(unittest.TestCase):
                 # Assert
                 self.assertNotIn("data-ad-slot", text)
                 self.assertNotIn("/js/ads.js", text)
+
+    def add_council(self, schools, admissions=None, nation="England", name="Oakshire", code="888", ofsted=None):
+        """One more council with invented schools; returns its page after a build."""
+        entry = {"la_code": code, "name": name, "nation": nation}
+        if nation == "England":
+            self.write("data/england/las.json", {**self.base, "las": [{"la_code": "999", "name": "Test & Vale", "region": "London"}, entry]})
+        else:
+            self.write("data/uk/other_las.json", {**self.base, "las": [entry]})
+        self.write(f"data/la/{code}/schools.json", {**self.base, "schools": schools})
+        if admissions:
+            self.write(f"data/la/{code}/admissions.json", {**self.base, **admissions})
+        if ofsted:
+            self.write(f"data/la/{code}/ofsted.json", {**self.base, "schools": {str(u): {"latest": {"kind": "graded", "date": "2025-01-01", "judgements": {"overall_effectiveness": "Good"}}} for u in ofsted}})
+        self.summary = seo.build(self.site)
+        return (self.site / f"council/{seo.slug(name)}/index.html").read_text()
+
+    def sitemap_urls(self):
+        return "".join(p.read_text() for p in (self.site / "sitemaps").glob("*.xml"))
+
+    def test_a_council_with_no_records_says_not_loaded_once_and_has_no_distance_column(self):
+        # Arrange / Act
+        text = self.add_council([{"urn": 200001, "name": "Elm Primary", "phase": "Primary", "pupils": 90},
+                                 {"urn": 200002, "name": "Ash High", "phase": "Secondary"}], ofsted=[200001])
+        school = self.path(200001).read_text()
+        # Assert
+        self.assertNotIn("Not published", text)
+        self.assertNotIn("Last distance offered", text)
+        self.assertEqual(text.count("We have not loaded Oakshire’s admissions figures yet. The council may publish them: ask its admissions team."), 1)
+        self.assertIn("<h1>Oakshire school admissions: how to apply, Ofsted and pupil numbers</h1>", text)
+        self.assertIn("We have not loaded Oakshire’s admissions figures yet.", school)
+        # Indexed and in the sitemap on its Ofsted and pupils, without adverts or a chances form.
+        self.assertNotIn("robots", Page(self.path(200001)).meta)
+        self.assertIn("/school/200001-elm-primary/", self.sitemap_urls())
+        for absent in ("data-ad-slot", "/js/ads.js", "chance-form"):
+            self.assertNotIn(absent, school)
+
+    def test_a_school_with_only_a_capacity_is_indexed_as_before_without_adverts_or_form(self):
+        # Arrange
+        note = "No applications, banding-test or distance-of-last-offer outcome data is centrally published for this school; only the published admission number is recorded (see module docstring)."
+        # Act
+        council = self.add_council([{"urn": 200002, "name": "Ash High", "phase": "Secondary", "pupils": 700}],
+                                   {"secondary": {"200002": {"years": {"2026": {"pan": 120, "max_distance": None, "notes": [note]}}}}})
+        text = self.path(200002).read_text()
+        # Assert: a capacity and the pupils make two signals, by the same rule as before.
+        self.assertNotIn("robots", Page(self.path(200002)).meta)
+        self.assertIn("/school/200002-ash-high/", self.sitemap_urls())
+        for absent in ("data-ad-slot", "/js/ads.js", "chance-form", "Check your chances", "docstring"):
+            self.assertNotIn(absent, text)
+        self.assertIn("We have the number of places, not who was offered them.", text)
+        self.assertIn('data-label="Last distance offered"><div>Not published</div>', text)
+        self.assertIn("only the published admission number is recorded.", text)
+        self.assertNotIn('data-label="Last distance offered"', council)
+        self.assertIn("Last distances offered at these schools are not published by the council.", council)
+
+    def test_a_council_table_keeps_the_three_answers_apart(self):
+        # Arrange: a distance, a record without one, a record that says why, no record, an independent school.
+        names = {200001: "Elm Primary", 200002: "Ash Primary", 200003: "Fir Primary", 200004: "Bay Primary"}
+        schools = [{"urn": u, "name": n, "phase": "Primary"} for u, n in names.items()]
+        schools.append({"urn": 200005, "name": "Yew Prep", "phase": "Primary", "type": "Other independent school", "type_group": "Independent schools"})
+        # Act
+        text = self.add_council(schools, {"primary": {"200001": {"years": {"2026": {"max_distance": 0.4}}},
+                                                      "200002": {"years": {"2026": {"applications": 80}}},
+                                                      "200003": {"years": {"2026": {"pan": 30, "notes": ["No distance is published for this school."]}}}}})
+        cells = dict(seo.re.findall(r'>([A-Z][a-z]+ (?:Primary|Prep))</a></div></td><td data-label="Ofsted"><div>[^<]*</div></td><td data-label="Last distance offered"><div>([^<]*)</div>', text))
+        # Assert
+        self.assertEqual(cells, {"Elm Primary": "2026: 0.40 mi", "Ash Primary": "Not in the figures we have", "Fir Primary": "Not published",
+                                 "Bay Primary": "Not loaded yet", "Yew Prep": "Sets its own admissions"})
+
+    def test_a_council_we_searched_without_success_is_not_called_not_loaded(self):
+        # Act
+        text = self.add_council([{"urn": 200001, "name": "Elm Primary", "phase": "Primary"}],
+                                {"primary": {}, "secondary": {}, "coverage": {"primary_years": [], "missing": "Searched; none published."}})
+        # Assert
+        self.assertIn("We looked for Oakshire’s admissions figures and found none published.", text)
+        self.assertNotIn("not loaded", text)
+
+    def test_a_welsh_council_heading_has_neither_ofsted_nor_distances(self):
+        # Act
+        text = self.add_council([{"urn": 6600001, "name": "Ysgol Derw", "phase": "Primary", "pupils": 60}], nation="Wales", name="Dyffryn", code="W1")
+        # Assert
+        self.assertIn("<h1>Dyffryn schools: pupil numbers and how admissions work</h1>", text)
+        self.assertNotRegex(Page(self.site / "council/dyffryn/index.html").meta["description"], "Ofsted|inspection|results")
+        self.assertEqual(text.count("We have not loaded Dyffryn’s admissions figures yet."), 1)
+
+    def test_special_schools_in_england_explain_ehc_plans_instead_of_council_figures(self):
+        # Act
+        self.add_council([{"urn": 200006, "name": "Oak Lodge", "phase": "Not applicable", "type": "Community special school", "type_group": "Special schools"},
+                          {"urn": 200007, "name": "The Bridge", "phase": "Not applicable", "type": "Pupil referral unit", "type_group": "Local authority maintained schools"}])
+        # Assert
+        special, unit = self.path(200006).read_text(), self.path(200007).read_text()
+        self.assertIn("education, health and care (EHC) plan, not through how near you live", special)
+        self.assertIn("https://www.gov.uk/children-with-special-educational-needs/extra-SEN-help", special)
+        self.assertNotIn("We have not loaded", special)
+        self.assertNotIn("(EHC) plan, not", unit)
+
+    def test_11_plus_and_house_offers_go_only_where_they_fit(self):
+        # Arrange: indexable schools of each kind, several of each so that every tied offer would turn up.
+        kinds = {"nursery": {"phase": "Nursery"}, "special": {"phase": "Not applicable", "type": "Community special school", "selective": True},
+                 "unit": {"phase": "Not applicable", "type": "Pupil referral unit"}, "primary": {"phase": "Primary"},
+                 "comprehensive": {"phase": "Secondary"}, "grammar": {"phase": "Secondary", "selective": True}, "through": {"phase": "All-through", "selective": True}}
+        schools = [{"urn": 300000 + 100 * k + n, "name": f"{kind} {n}", "pupils": 90, **facts} for k, (kind, facts) in enumerate(kinds.items()) for n in range(12)]
+        # Act
+        with patch.object(seo, "PROMO_MIN_COUNCIL_SCHOOLS", 1):
+            council = self.add_council(schools, ofsted=[s["urn"] for s in schools])
+        offers = {kind: "".join(p.read_text().replace(seo.LABS_FOOTER, "") for p in (self.site / "school").glob(f"*-{kind}-*/index.html")) for kind in kinds}
+        # Assert
+        for kind in ("nursery", "special", "unit"):
+            self.assertNotIn("house-promo", offers[kind], kind)
+        for kind in ("comprehensive", "through"):
+            self.assertIn("house-promo", offers[kind], kind)
+        for kind, text in offers.items():
+            self.assertEqual("my11plustutor" in text, kind in ("primary", "grammar"), kind)
+        self.assertIn(seo.ELEVEN_PLUS_PRACTICE, offers["grammar"])
+        self.assertNotIn("my11plustutor", council.replace(seo.LABS_FOOTER, ""))
+
+    def test_table_captions_take_the_full_width_on_phones(self):
+        # Narrow screens turn tables into blocks; a caption left as a table caption shrinks to one letter a line.
+        phone = seo.CSS[seo.CSS.index("@media(max-width:600px)"):]
+        self.assertRegex(phone, r"table\.responsive caption[^{]*\{display:block;width:100%\}")
+        self.assertEqual((Path(seo.__file__).resolve().parents[2] / "site/css/seo.css").read_text(encoding="utf-8"), seo.CSS)
+
+    def test_the_build_counts_pages_with_adverts(self):
+        # Assert: 100001 and 100004 have distances; the other two have none.
+        self.assertEqual((self.summary["schools"], self.summary["with_adverts"]), (4, 2))
 
     def test_ad_placeholder_names_match_the_configured_slots(self):
         # Arrange
@@ -294,18 +482,18 @@ class BuildTest(unittest.TestCase):
         page, council = self.build_all_through({"max_distance": 0.295, "pan": 60}, {"max_distance": {"All": None}})
 
         # Assert
-        self.assertIn("<h3>Year 7 places</h3><p>We don’t have admissions figures for this intake.", page)
-        self.assertIn('<span class="distance">Reception 2026: 0.29 mi</span><span class="distance">Year 7: not published</span>', council)
+        self.assertIn("<h3>Year 7 places</h3><p>There are no places, offers or distances for this intake in the figures we have.", page)
+        self.assertIn('<span class="distance">Reception 2026: 0.29 mi</span><span class="distance">Year 7: not in the figures we have</span>', council)
 
     def test_an_all_through_school_with_one_record_says_which_intake_it_is(self):
         # Act
         page, council = self.build_all_through(None, {"max_distance": {"All": 0.501}})
 
         # Assert: a Reception family can't take the Year 7 figures for theirs.
-        self.assertIn("<h3>Reception places</h3><p>We don’t have admissions figures for this intake.", page)
+        self.assertIn("<h3>Reception places</h3><p>We have not loaded the figures for this intake yet.", page)
         self.assertIn('<h3>Year 7 places</h3><table class="responsive admissions">', page)
         self.assertEqual(page.count('<table class="responsive admissions">'), 1)
-        self.assertIn('<span class="distance">Reception: not published</span><span class="distance">Year 7 2026: 0.50 mi</span>', council)
+        self.assertIn('<span class="distance">Reception: not loaded yet</span><span class="distance">Year 7 2026: 0.50 mi</span>', council)
 
     def test_an_all_through_school_with_no_records_is_unchanged(self):
         # Act
@@ -314,7 +502,7 @@ class BuildTest(unittest.TestCase):
         # Assert
         self.assertNotIn("Reception places", page)
         self.assertNotIn("chance-form", page)
-        self.assertNotIn("Reception: not published", council)
+        self.assertNotIn("Reception:", council)
 
     def test_a_school_with_one_record_is_not_labelled_by_intake(self):
         # Act
@@ -331,17 +519,17 @@ class BuildTest(unittest.TestCase):
         return text[start:text.index("</aside>", start) + len("</aside>")]
 
     def test_indexable_school_pages_carry_one_house_offer_after_the_school_facts(self):
-        # Arrange: 100001 links its TermMinder page already, so it is offered BinMinder or My 11+ Tutor.
+        # Arrange: 100001 links its TermMinder page already, so it is offered BinMinder.
         text = self.path(100001).read_text()
         page_path = "/" + self.path(100001).parent.relative_to(self.site).as_posix() + "/"
-        expected = seo.house_promo.pick(seo.load_house_offers(), "schoolsinreach", seo.PROMO_TAGS, page_path, ["termminder"])["id"]
+        expected = seo.house_promo.pick(seo.load_house_offers(), "schoolsinreach", seo.PROMO_TAGS, page_path, ["termminder", seo.ELEVEN_PLUS_PRODUCT])["id"]
 
         # Act
         block = self.promo(text)
 
         # Assert
         self.assertEqual(text.count('class="house-promo"'), 1)
-        self.assertIn(expected, ("binminder-reminders", "my11plustutor-free"))
+        self.assertEqual(expected, "binminder-reminders")
         self.assertIn(f'data-offer="{expected}"', block)
         self.assertIn("Also from the maker of Schools in Reach", block)
         self.assertIn(f"?utm_source=schoolsinreach&amp;utm_medium=house-promo&amp;utm_campaign={expected}&amp;utm_content=school-page", block)
@@ -373,9 +561,9 @@ class BuildTest(unittest.TestCase):
         # Act
         block = self.promo(self.path(100004).read_text())
 
-        # Assert: TermMinder, BinMinder and My 11+ Tutor tie here, and the page path settles it the same way every build.
-        expected = seo.house_promo.pick(feed, "schoolsinreach", seo.PROMO_TAGS, page_path)["id"]
-        self.assertIn(expected, ("termminder-term-dates", "binminder-reminders", "my11plustutor-free"))
+        # Assert: TermMinder and BinMinder tie on a school that is not selective, and the page path settles it the same way every build.
+        expected = seo.house_promo.pick(feed, "schoolsinreach", seo.PROMO_TAGS, page_path, [seo.ELEVEN_PLUS_PRODUCT])["id"]
+        self.assertIn(expected, ("termminder-term-dates", "binminder-reminders"))
         self.assertIn(f'data-offer="{expected}"', block)
         self.assertIn("utm_source=schoolsinreach", block)
 
