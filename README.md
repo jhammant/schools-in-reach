@@ -169,8 +169,9 @@ catchments and national admissions systems, and retain individual result years.
 
 The generator reads `site/data/` without changing it. It validates and renders into
 a temporary tree before replacing its generated directories, removing obsolete
-URLs on rebuild. Dates in sitemaps come from dataset timestamps, not the build
-clock. Run it again whenever data changes. Optional missing datasets are allowed;
+URLs on rebuild. Dates in sitemaps come from dataset timestamps, or from the day the
+page's admissions-season wording last changed if that is later (see below), not from the
+day of the build. Run it again whenever data changes. Optional missing datasets are allowed;
 a missing council register or malformed input fails the build. A school page above
 26,000 bytes also fails rather than silently growing beyond the size budget.
 
@@ -248,6 +249,13 @@ on 16 January, 2 March and 17 April 2027 to move to the next date. For the follo
 replace the file's dates with newly checked ones and their sources; never roll them forward
 by arithmetic. Without the file, pages carry no season wording.
 
+While a page carries the wording, its sitemap `lastmod` is the later of its data date and the
+day that wording last changed: the day an event started showing, or the day after one ended,
+and never before the file's `in_pages_from` (the day the wording first went live). The home,
+apply and primary pages follow the same rule. Set `in_pages_from` when you replace the dates.
+Pages without the wording keep their data date, and the “Data updated” line in page footers is
+always the data's own date.
+
 The hand-written pages (`index.html`, `primary.html`, `apply.html`) carry the wording for both
 sides of the Reception deadline, and `site/js/deadlines.js` shows the right one from the
 visitor's date: `data-before-close="2027-01-15"` up to the end of that day, `data-after-close`
@@ -290,16 +298,18 @@ when ready. The same URL is written into the two trial buttons in
 `site/agents/index.html`, so checkout works without JavaScript;
 `pipeline/seo/test_widget.py` fails if the two drift apart. Emptying `checkoutUrl`
 makes the script show “Coming soon” instead.
-`CONFIG.agents.contactEmail` is empty by default, and the page then shows no contact
-line. Set it to a mailbox you read and “Questions before you start? Email …” appears
-under the pricing button. The page also tells buyers that their card statement will
-read ROLOZOLO LTD (the Stripe account's statement name); change that wording if the
-statement name changes.
+`CONFIG.agents.contactEmail` is the address in “Questions before you start? Email …” under
+the pricing button. It is written into `site/agents/index.html` too, so it shows without
+JavaScript; emptying the setting makes the script hide the line. The site-wide
+`CONFIG.contactEmail` is the address on `site/privacy.html`. `pipeline/seo/test_widget.py`
+fails if a page and its setting differ, so change both. The agents page also tells buyers
+that their card statement will read ROLOZOLO LTD (the Stripe account's statement name);
+change that wording if the statement name changes.
 After checkout, email the branch its ID and snippet within one working day.
 
 For the side-projects tracker, `site/js/agents.js` also sends the funnel event names shared
 by all Hammant Labs sites: each trial button click sends `checkout` (as well as the older
-`agents_cta_click`), and the contact link, once a mailbox is set, sends `cta_click` with
+`agents_cta_click`), and the contact link sends `cta_click` with
 `offer: "agents-contact"`. They carry fixed values only (`product`, `page_type`, `plan`,
 `offer`), never the address or anything typed; `node site/js/page-analytics.test.mjs`
 checks this. A payment itself is not counted here: the Stripe payment link has no success

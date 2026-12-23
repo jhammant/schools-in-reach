@@ -41,6 +41,14 @@
   </section>
   <section id="demo" aria-labelledby="demo-heading">
     <h2 id="demo-heading">Try it on a London property</h2>
+    <form id="demo-postcode-form" hidden novalidate>
+      <label for="demo-postcode-input">Try a property's postcode</label>
+      <div class="demo-postcode-controls">
+        <input id="demo-postcode-input" type="text" autocomplete="off" spellcheck="false" maxlength="10" value="E8 1DY" aria-describedby="demo-postcode-error">
+        <button type="submit">Show nearby schools</button>
+      </div>
+      <p id="demo-postcode-error" role="status"></p>
+    </form>
     <p>This is the real widget for <span id="demo-postcode">E8 1DY</span>. School names open the full school pages.</p>
     <div class="demo" data-schools-in-reach data-postcode="E8 1DY" data-agent="demo"></div>
     <noscript><p><a href="/embed/?postcode=E8%201DY&amp;agent=demo">Open the demo</a> (school lookup needs JavaScript).</p></noscript>
@@ -53,7 +61,7 @@
     <a class="cta trial-cta" href="https://buy.stripe.com/00w7sN8Of3e3dnfgS6bQY01">Start 30-day free trial</a>
     <p id="checkout-status" class="note">Secure checkout by Stripe. You enter a card to start and nothing is charged for 30 days. Payments appear on your card statement as ROLOZOLO LTD.</p>
     <p>After checkout, we'll email your widget code within one working day. Each branch gets its own agent ID and approved website domains.</p>
-    <p id="agents-contact" hidden>Questions before you start? Email <a id="agents-contact-link"></a>.</p>
+    <p id="agents-contact">Questions before you start? Email <a id="agents-contact-link" href="mailto:hello@hammantlabs.com">hello@hammantlabs.com</a>.</p>
   </section>
   <section aria-labelledby="install-heading">
     <h2 id="install-heading">Install in 2 minutes</h2>

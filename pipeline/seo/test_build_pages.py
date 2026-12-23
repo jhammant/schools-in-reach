@@ -518,7 +518,6 @@ class BuildTest(unittest.TestCase):
             root = ET.parse(self.site / url.removeprefix(seo.BASE + "/")).getroot()
             self.assertEqual(root.tag, f"{{{seo.NS}}}urlset")
             urls += [n.text for n in root.findall("{*}url/{*}loc")]
-            self.assertTrue(all(n.text == "2026-09-17" for n in root.findall("{*}url/{*}lastmod")))
             if "schools-" in url:
                 self.assertEqual(len(root), 1)
         self.assertEqual(len(urls), 12)
@@ -526,6 +525,73 @@ class BuildTest(unittest.TestCase):
             self.assertIn(seo.BASE + page, urls)
         self.assertTrue(any("100001-" in u for u in urls))
         self.assertFalse(any("100002-" in u or "100005-" in u for u in urls))
+
+    def lastmods(self):
+        """{path: lastmod} for every page in the child sitemaps, and for every child in the index."""
+        def entries(name):
+            return {n.findtext("{*}loc").removeprefix(seo.BASE): n.findtext("{*}lastmod") for n in ET.parse(self.site / name).getroot()}
+        index = entries("sitemap.xml")
+        return {path: day for child in index for path, day in entries(child.lstrip("/")).items()}, index
+
+    def lastmod(self, urn):
+        return self.lastmods()[0][f"/school/{self.path(urn).parent.name}/"]
+
+    def test_pages_with_season_wording_are_dated_when_it_changed_and_others_keep_the_data_date(self):
+        # Arrange / Act: built on 10 December 2026, the day the season wording first went on pages.
+        pages, index = self.lastmods()
+        # Assert: the wording is on the secondary, the English council and the three deadline pages...
+        for path in (f"/school/{self.path(100001).parent.name}/", "/council/test-and-vale/", "/", "/apply.html", "/primary.html"):
+            self.assertEqual(pages.pop(path), "2026-12-10", path)
+        # ...and on nothing else, including a school the national dates do not apply to.
+        self.assertIn(f"/school/{self.path(100004).parent.name}/", pages)
+        self.assertEqual(set(pages.values()), {"2026-09-17"})
+        # A child sitemap is as new as its newest page.
+        self.assertEqual(index, {"/sitemaps/pages.xml": "2026-12-10", "/sitemaps/schools-1.xml": "2026-12-10", "/sitemaps/schools-2.xml": "2026-09-17"})
+
+    def test_season_lastmod_follows_the_wording_not_the_build_day(self):
+        # Arrange
+        self.add_primary_council()
+        secondary, primary, council = 100001, 130932, "/council/test-and-vale/"
+        # Built on: secondary school, primary school, council page (both phases).
+        cases = {date(2027, 1, 15): ("2026-12-10", "2026-12-10", "2026-12-10"),
+                 date(2027, 1, 20): ("2026-12-10", "2027-01-16", "2027-01-16"),   # offer day replaced the deadline
+                 date(2027, 3, 5): ("2026-09-17", "2027-01-16", "2027-03-02"),    # secondary offers went
+                 date(2027, 4, 17): ("2026-09-17", "2026-09-17", "2026-09-17")}   # no wording left
+        for today, expected in cases.items():
+            with self.subTest(today=today), patch.object(seo, "build_date", return_value=today):
+                # Act
+                seo.build(self.site)
+                # Assert
+                self.assertEqual((self.lastmod(secondary), self.lastmod(primary), self.lastmods()[0][council]), expected)
+
+    def test_newer_data_wins_over_the_season_date(self):
+        # Arrange
+        register = json.loads((self.site / "data/la/999/schools.json").read_text())
+        self.write("data/la/999/schools.json", {**register, "generated": "2026-12-20"})
+        with patch.object(seo, "build_date", return_value=date(2026, 12, 21)):
+            # Act
+            seo.build(self.site)
+        # Assert
+        self.assertEqual(self.lastmod(100001), "2026-12-20")
+
+    def test_the_season_date_is_not_passed_off_as_a_data_date(self):
+        # Arrange / Act
+        pages = [self.path(100001), self.site / "council/test-and-vale/index.html", self.site / "council/index.html"]
+        # Assert: the footers still say how old the data is.
+        for path in pages:
+            text = path.read_text()
+            self.assertIn("Data updated: 2026-09-17.", text)
+            self.assertNotIn("2026-12-10", text)
+
+    def test_two_builds_on_one_day_give_identical_sitemaps(self):
+        # Arrange
+        def sitemaps():
+            return {p.name: p.read_bytes() for p in [self.site / "sitemap.xml", *(self.site / "sitemaps").iterdir()]}
+        first = sitemaps()
+        # Act
+        seo.build(self.site, sitemap_limit=1)
+        # Assert
+        self.assertEqual(sitemaps(), first)
 
     def test_council_links_all_open_schools(self):
         page = Page(self.site / "council/test-and-vale/index.html")
