@@ -658,7 +658,7 @@ def _parse_belleville_wix(name: str, year: int, block: str) -> dict:
 
     bi_places, bi_dist, bi_all, bi_raw = extract_row(bi_text)
     eng_places, eng_dist, eng_all, eng_raw = extract_row(eng_text)
-    notes = [f"Belleville Wix Academy runs two parallel admission classes each year (Bilingual German-English "
+    notes = [f"Belleville Wix Academy runs two parallel admission classes each year (Bilingual French-English "
             f"immersion, and English). Bilingual class: {bi_raw or 'not published'}. English class: "
             f"{eng_raw or 'not published'}. This record's max_distance is the larger (English-class) furthest "
             f"distance offered."]

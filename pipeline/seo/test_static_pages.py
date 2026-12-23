@@ -442,14 +442,16 @@ class WhoRunsItTest(unittest.TestCase):
                 self.assertIn(words, text)
 
     def test_privacy_page_names_every_place_that_puts_a_postcode_in_the_server_log(self):
-        # Arrange: the agents page and the widget both send the postcode as part of an address.
-        agents, widget = [(SITE / name).read_text(encoding="utf-8") for name in ("js/agents.js", "widget.js")]
+        # Arrange: the agents page and the widget both send the postcode as part of an address, and so does
+        # the home page's search when it is used before app.js is ready (takePostcodeFromAddress).
+        agents, widget, home = [(SITE / name).read_text(encoding="utf-8") for name in ("js/agents.js", "widget.js", "index.html")]
+        self.assertRegex(home, r'<form id="search"(?![^>]*method="post")[^>]*>\s*<label[^>]*>Postcode</label>\s*<input id="postcode" name="postcode"')
         self.assertIn('src.searchParams.set("postcode", postcode)', agents)
         self.assertIn('["postcode", "agent", "phase"]', widget)
         # Act
         section = Body(SITE / "privacy.html").plain().split("What our server records")[1].split("Which third parties")[0]
         # Assert
-        for place in ("school's own page", "our page for estate agents", "our widget on an estate agent's site"):
+        for place in ("school's own page", "on the home page before the page has finished loading", "our page for estate agents", "our widget on an estate agent's site"):
             self.assertIn(place, section)
 
     def test_privacy_page_says_map_layers_show_others_where_you_look(self):

@@ -290,10 +290,17 @@ def has_distance(rec):
     return any(distance_text(y) for y in (rec.get("years") or {}).values())
 
 
-# Three different answers for a figure we cannot show. Only a record's own notes can say "Not published".
+# Different answers for a figure that is not in the table. Only a record's own notes can say "Not published".
 NOT_LOADED = "Not loaded yet"  # no record: we have not done this school or council
 NOT_IN_FIGURES = "Not in the figures we have"  # a record without this figure
 NOT_PUBLISHED = "Not published"  # a record whose notes say the council does not publish it
+IN_NOTES = "See the notes below"  # a record whose notes hold the figure: one per site or per admission rule
+IN_NOTES_ON_SCHOOL_PAGE = "In the notes on its page"  # the same, in a council's table
+NOTED = {
+    "distance": re.compile(r"\blast distance offered \d|\bfurthest distance offered by criterion\b[^.]*: \d", re.I),
+    "applications": re.compile(r"\b\d+ on-time applications\b", re.I),
+}
+NOTED_OFFERS = re.compile(NOTED["distance"].pattern + r"|\boffered places to children ranked up to number \d", re.I)
 # The proof has to be about the council. That one page or table lacks a figure ("not published here", "not printed")
 # proves nothing. A capacity (PAN) is never called unpublished: every school has to set one in its admission arrangements.
 NO_OUTCOMES = r"publishes no allocation figures|\bno [^.;:]*\boutcome data is centrally published"
@@ -309,8 +316,14 @@ def year_notes(y):
     return [notes] if isinstance(notes, str) else [str(n) for n in notes]
 
 
+def in_notes(y, figure):
+    return figure in NOTED and any(NOTED[figure].search(note) for note in year_notes(y))
+
+
 def missing_figure(y, figure):
     """Why a year's record lacks a figure, in the words its page shows."""
+    if in_notes(y, figure):
+        return IN_NOTES
     proof = UNPUBLISHED.get(figure)
     return NOT_PUBLISHED if proof and any(proof.search(note) for note in year_notes(y)) else NOT_IN_FIGURES
 
@@ -339,6 +352,8 @@ NOTE_WORDING = [(re.compile(pattern), text) for pattern, text in (
     (r"\s*\(preferring non-null figures from either source\)", ""),
     (r"'groups' here are", "the groups here are"),
     (r" instead of the usual single 'All' group", ""),
+    # The parser has it right now; this is for bundles made before that. The school's site says French.
+    (r"Bilingual German-English immersion", "Bilingual French-English immersion"),
     (r"Transcribed by hand from an image-only PDF \(no text layer\); checked", "Copied by hand from the council’s PDF and checked"),
 )]
 
@@ -494,7 +509,17 @@ def missing_distance(rec):
     if not years:
         return NOT_LOADED
     label = missing_figure(years[max(years)], "distance")
+    if label == IN_NOTES:
+        label = IN_NOTES_ON_SCHOOL_PAGE
     return f"{max(years)}: {label[0].lower()}{label[1:]}" if has_distance(rec) else label
+
+
+def noted_years(rec):
+    """The years whose notes a page shows: the newest, and any older one whose cells point to its notes."""
+    years = rec.get("years") or {}
+    return [year for year in sorted(years, reverse=True) if year == max(years)
+            or (not distance_text(years[year]) and in_notes(years[year], "distance"))
+            or (not number(years[year].get("applications")) and in_notes(years[year], "applications"))]
 
 
 def admissions_history(rec, caption=""):
@@ -510,7 +535,9 @@ def admissions_history(rec, caption=""):
         rows.append([esc(year), cells] + [esc(fmt(y.get(key), missing_figure(y, key))) for key in ("pan", "applications", "total_offers")])
     html = table(["Entry year", "Last distance offered", "Places (PAN)", "Applications", "Offers"], rows, caption, "admissions")
     if not has_offer_evidence(rec):
-        html += "<p>We have the number of places, not who was offered them.</p>"
+        # About the table only: a note below it can say who was offered a place.
+        noted = any(NOTED_OFFERS.search(note) for note in year_notes(rec["years"][max(rec["years"])]))
+        html += "<p>The table shows the number of places, not who was offered them." + (" The notes below say more about the offers." if noted else "") + "</p>"
     year = max(rec["years"])
     finite = [(g, v) for g, v in year_distances(rec["years"][year]).items() if number(v) and not is_open_band(v)]
     if len(finite) == 1:
@@ -591,10 +618,13 @@ def admissions_html(records, council, doc, school):
         if doc.get("distance_notes") and any(has_admissions(rec) for _, rec in records):
             html += f'<p class="note">{esc(reader_note(doc["distance_notes"]))}</p>'
         # Preserve school-specific exceptions (nodal points, faith or selective queues).
-        for intake, y in latest:
-            notes = list(dict.fromkeys(reader_note(note) for note in year_notes(y)))
-            if notes:
-                html += '<p class="note">' + esc((f"{intake}: " if len(records) > 1 else "") + " ".join(notes)) + "</p>"
+        for intake, rec in records:
+            years = noted_years(rec)
+            for year in years:
+                notes = list(dict.fromkeys(reader_note(note) for note in year_notes(rec["years"][year])))
+                label = " ".join(([intake] if len(records) > 1 else []) + ([year] if len(years) > 1 else []))
+                if notes:
+                    html += '<p class="note">' + esc((f"{label}: " if label else "") + " ".join(notes)) + "</p>"
     if nation in ("Scotland", "Wales"):
         html += f"<p>{esc(nation)} uses catchment areas and other admission priorities. A nearby address alone does not establish eligibility; check the council’s catchment boundary and school criteria.</p>"
     elif nation == "Northern Ireland":
@@ -830,6 +860,8 @@ def no_distances_note(group, items):
         return "Last distances offered at these schools are not published by the council. Ask each school."
     if answers == {NOT_IN_FIGURES}:
         return "The figures we have for these schools do not include last distances offered."
+    if IN_NOTES_ON_SCHOOL_PAGE in answers:
+        return "Last distances offered at some of these schools are in the notes on their own pages."
     if answers == {NOT_LOADED}:
         return "We have not loaded last distances offered for these schools yet. The council may publish them: ask its admissions team." if group in ("Primary", "Secondary", "Middle", "All-through") else ""
     return "We have no last distances offered to show for these schools. Each school’s page says why." if answers else ""

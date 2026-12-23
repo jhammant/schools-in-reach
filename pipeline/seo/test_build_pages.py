@@ -408,11 +408,49 @@ class BuildTest(unittest.TestCase):
         self.assertIn("/school/200002-ash-high/", self.sitemap_urls())
         for absent in ("data-ad-slot", "/js/ads.js", "chance-form", "Check your chances", "docstring"):
             self.assertNotIn(absent, text)
-        self.assertIn("We have the number of places, not who was offered them.", text)
+        self.assertIn("The table shows the number of places, not who was offered them.</p>", text)
         self.assertIn('data-label="Last distance offered"><div>Not published</div>', text)
         self.assertIn("only the published admission number is recorded.", text)
         self.assertNotIn('data-label="Last distance offered"', council)
         self.assertIn("Last distances offered at these schools are not published by the council.", council)
+
+    def test_a_page_does_not_deny_the_offers_its_own_notes_give(self):
+        # Arrange: one school with a figure for each site, and a grammar school that offers by rank.
+        sites = "Two sites admitted separately: North site: PAN 60, {} on-time applications, last distance offered {} miles."
+        two_sites = {"years": {"2026": {"pan": 120, "notes": [sites.format(330, 0.252)]}, "2025": {"pan": 120, "notes": [sites.format(310, 0.398)]}}}
+        grammar = {"years": {"2026": {"pan": 192, "notes": ["The school offered places to children ranked up to number 293 in the first round of offers."]}}}
+        schools = [{"urn": u, "name": n, "phase": "Primary"} for u, n in ((200001, "Elm Primary"), (200002, "Ash Grammar"))]
+        # Act
+        council = self.add_council(schools, {"primary": {"200001": two_sites, "200002": grammar}})
+        elm, ash = self.path(200001).read_text(), self.path(200002).read_text()
+        # Assert
+        for page in (elm, ash):
+            self.assertNotIn("We have the number of places", page)
+            self.assertIn("The table shows the number of places, not who was offered them. The notes below say more about the offers.", page)
+        for figure in ("Last distance offered", "Applications"):
+            self.assertEqual(elm.count(f'data-label="{figure}"><div>See the notes below</div>'), 2)
+        # Every year whose cells point to the notes has its note, with its year.
+        self.assertIn("2026: Two sites admitted separately: North site: PAN 60, 330 on-time applications, last distance offered 0.252 miles.", elm)
+        self.assertIn("2025: Two sites admitted separately: North site: PAN 60, 310 on-time applications, last distance offered 0.398 miles.", elm)
+        self.assertIn("Last distances offered at some of these schools are in the notes on their own pages.", council)
+
+    def test_a_council_table_sends_readers_to_the_page_whose_notes_hold_the_distance(self):
+        # Arrange
+        schools = [{"urn": u, "name": n, "phase": "Primary"} for u, n in ((200001, "Elm Primary"), (200002, "Ash Primary"))]
+        noted = {"years": {"2026": {"total_offers": 59, "notes": ["Furthest distance offered by criterion (converted from metres): In Parish: 0.31 mi; Sibling: 2.6 mi."]}}}
+        # Act
+        council = self.add_council(schools, {"primary": {"200001": noted, "200002": {"years": {"2026": {"max_distance": 0.4}}}}})
+        # Assert
+        self.assertIn('data-label="Last distance offered"><div>In the notes on its page</div>', council)
+        self.assertIn('data-label="Last distance offered"><div>See the notes below</div>', self.path(200001).read_text())
+
+    def test_belleville_wix_teaches_in_french_in_old_bundles_and_new_ones(self):
+        # Arrange: the note as bundles built before 23 December 2026 have it, and the parser that writes new ones.
+        old = "Belleville Wix Academy runs two parallel admission classes each year (Bilingual German-English immersion, and English)."
+        parser = (Path(seo.__file__).parents[1] / "admissions_london/b3_wandsworth.py").read_text(encoding="utf-8")
+        # Act / Assert
+        self.assertIn("Bilingual French-English immersion", seo.reader_note(old))
+        self.assertNotIn("German", parser)
 
     def test_a_council_table_keeps_the_three_answers_apart(self):
         # Arrange: a distance, a record without one, a record that says why, no record, an independent school.
