@@ -122,8 +122,10 @@ allocated" as a PDF, and no two are alike: different column names, banding schem
 footnotes and units. `pipeline/admissions_london/` parses 24 London boroughs into one
 per-school shape, with hand-checked values per borough recorded in the build reports.
 
-Councils outside London are not done yet. The site says so where figures are missing,
-rather than guessing. Contributions of a parser for your council are very welcome.
+Councils outside London are not done yet. School and council pages give one of three answers
+where a figure is missing: "Not loaded yet" (we have no record for the school), "Not in the
+figures we have" (a record without that figure) or "Not published" (the record's own notes say
+the council does not publish it). Contributions of a parser for your council are very welcome.
 
 ## Data sources and licensing
 
@@ -162,9 +164,9 @@ open the existing admissions tab.
 
 A school is indexable only with at least two of admissions figures, substantive
 Ofsted judgements (including report-card areas), headline results, or census pupil
-numbers. Other open schools still have pages and council links but use
-`noindex,follow` and are excluded from sitemaps. Current Scottish, Welsh and
-Northern Irish bundles do not meet that two-dataset threshold. Pages distinguish
+numbers. A capacity (PAN) on its own counts as an admissions figure here. Other open
+schools still have pages and council links but use `noindex,follow` and are excluded
+from sitemaps. Current Scottish, Welsh and Northern Irish bundles do not meet that two-dataset threshold. Pages distinguish
 catchments and national admissions systems, and retain individual result years.
 
 The generator reads `site/data/` without changing it. It validates and renders into
@@ -193,18 +195,24 @@ Every indexable page carries Open Graph and Twitter tags that point at one share
 everywhere. `site/favicon.svg` and `site/favicon.ico` are the icons. The home page
 also describes the site as schema.org `WebSite` and `Organization`.
 
-Indexable school pages carry two empty, hidden ad placeholders (after the admissions
-section and above the sources footer) and load `site/js/ads.js`. Nothing is requested
+Adverts are a separate decision from indexing. A school page carries two empty, hidden ad
+placeholders (after the admissions section and above the sources footer) and loads
+`site/js/ads.js` only when it shows offer evidence: a last distance, "all offered",
+applications or offers, for at least one year (`has_offer_evidence()`). A capacity alone is
+not enough, and such a page has no "Check your chances" form either. Nothing is requested
 from Google and nothing is shown until `CONFIG.adsense.client` and the matching slot
 IDs (`schoolAfterAdmissions`, `schoolFooter`) are set in `site/js/config.js`; setting
-them needs no rebuild of the pages. Noindexed school pages and council pages carry none.
+them needs no rebuild of the pages. Council pages carry none. The build prints how many
+school pages carry the placeholders and how many do not.
 
 Indexable school pages, and council pages listing at least 10 schools, also carry one
-house offer for another product by the same maker (TermMinder's term dates, or BinMinder's
-bin-day reminders), after the page's own facts and before the nearby-school links. It is
-plain static HTML: no script, no cookie, nothing sent anywhere, and it says who it is from
-rather than looking like an advert. A page that already links to TermMinder is offered
-BinMinder instead. The offers come from the shared feed at
+house offer for another product by the same maker (TermMinder's term dates, BinMinder's
+bin-day reminders or My 11+ Tutor's practice), except nursery, special and
+alternative-provision pages. My 11+ Tutor appears only on primary pages and on selective
+secondary pages in England. The offer comes after the page's own facts and before the
+nearby-school links. It is plain static HTML: no script, no cookie, nothing sent anywhere,
+and it says who it is from rather than looking like an advert. A page that already links to
+TermMinder gets a different offer. The offers come from the shared feed at
 `https://hammantlabs.com/promo/offers.json` (jhammant/hammantlabs-sites, `promo/`):
 `deploy/railway/deploy.sh` saves the live feed to `pipeline/.cache/house_offers.json` with
 `pipeline/seo/refresh_house_offers.py`, and the build falls back to the committed
