@@ -179,7 +179,8 @@ Generated school and council pages optionally link to TermMinder using
 exports omit contextual links without affecting the school quality gate.
 Every page ends with the same About · Contact · Privacy line (`TRUST_LINKS` in `build_pages.py`, copied
 into the hand-written pages). Generated pages and `/agents/` share a small Hammant Labs footer and, like the
-about, apply, primary-applications and FAQ pages, initialise cookieless pageview analytics through
+about, contact, apply, primary-applications, FAQ and catchment-checker comparison pages, initialise
+cookieless pageview analytics through
 `site/js/page-analytics.js`. The agents page
 also records trial CTA and copy-button clicks without snippet or postcode data.
 The map homepage keeps its existing layout, with one static `<h1>` over the intro and a block of

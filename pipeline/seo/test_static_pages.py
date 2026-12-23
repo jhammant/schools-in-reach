@@ -404,16 +404,36 @@ class WhoRunsItTest(unittest.TestCase):
             self.assertNotIn(promise, text)
 
     def test_privacy_page_names_every_outside_service_the_pages_fetch_from(self):
-        # Arrange: hosts the map fetches from, and the words the page uses for them.
-        code = "".join(self.read(name) for name in ("index.html", "js/app.js", "js/area.js", "js/ads.js", "js/analytics.js", "js/config.js"))
+        # Arrange: every address in the site's own code, and in the script that writes the Area tab's
+        # map layers (their addresses reach the browser in site/data, which is not in the repository).
+        named = {"api.postcodes.io": "postcodes.io", "ipwho.is": "ipwho.is", "data.police.uk": "data.police.uk",
+                 "cdnjs.cloudflare.com": "cdnjs", "cdn.jsdelivr.net": "jsDelivr", "pagead2.googlesyndication.com": "Google AdSense",
+                 "eu.i.posthog.com": "PostHog", "tiles.schoolsinreach.com": "Our own tile server",
+                 "pages.hammantlabs.com": "our own database on Amazon Web Services", "buy.stripe.com": "Stripe",
+                 "environment.data.gov.uk": "Environment Agency", "ukair.maps.rcdo.co.uk": "Ricardo"}
+        # Links a visitor may follow, the site itself, names in markup, and what only the build reads.
+        not_fetched = {"www.schoolsinreach.com", "schema.org", "www.gov.uk", "education.hackney.gov.uk", "www.eadmissions.org.uk",
+                       "my11plustutor.co.uk", "protomaps.com", "www.openstreetmap.org",
+                       "www.opengis.net", "www.w3.org", "uk-air.defra.gov.uk"}
+        sources = [SITE / "index.html", SITE / "embed/index.html", SITE / "widget.js", *SITE.glob("js/*.js"),
+                   SITE.parent / "pipeline/geo/env_layers.py"]
+        # Act
+        hosts = {h for path in sources for h in re.findall(r"https?://([a-z0-9-]+(?:\.[a-z0-9-]+)+)", path.read_text(encoding="utf-8"))}
         text = Body(SITE / "privacy.html").plain()
-        for host, words in {"api.postcodes.io": "postcodes.io", "ipwho.is": "ipwho.is", "data.police.uk": "data.police.uk",
-                            "cdnjs.cloudflare.com": "cdnjs", "cdn.jsdelivr.net": "jsDelivr", "pagead2.googlesyndication.com": "Google AdSense",
-                            "eu.i.posthog.com": "PostHog"}.items():
+        # Assert: a new address must be put in one list or the other, and what is fetched must be on the page.
+        self.assertEqual(hosts - not_fetched, set(named))
+        for host, words in named.items():
             with self.subTest(host=host):
-                # Act / Assert
-                self.assertIn(host, code)
                 self.assertIn(words, text)
+
+    def test_privacy_page_says_map_layers_show_others_where_you_look(self):
+        # Arrange / Act
+        text = Body(SITE / "privacy.html").plain()
+        layers = re.search(r"<tr><td>Turn on a flood, noise or air quality layer.*?</tr>", self.read("privacy.html"))
+        # Assert: only the base map is ours; the layers' owners are sent the area on screen.
+        self.assertNotIn("no third-party map company sees", text)
+        self.assertIsNotNone(layers)
+        self.assertIn("The part of the map on your screen", layers.group(0))
 
 
 if __name__ == "__main__":
