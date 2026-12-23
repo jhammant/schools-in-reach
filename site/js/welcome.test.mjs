@@ -21,6 +21,17 @@ test("dialog styles load with the page, before either dialog is built", async ()
   assert.doesNotMatch(helpme, /injectCss|createElement\("link"\)/);
 });
 
+test("mobile filters start closed before the application runs", async () => {
+  // Arrange
+  const styles = await read("../css/welcome.css");
+
+  // Act
+  const closedFilters = /@media \(max-width: 860px\)\s*\{\s*\.filters-toggle\[aria-expanded="false"\] \+ \.filters\s*\{\s*display: none;\s*\}\s*\}/;
+
+  // Assert
+  assert.match(styles, closedFilters);
+});
+
 test("opening and closing the welcome screen never scrolls for focus", async () => {
   // Arrange
   const welcome = await read("welcome.js");
