@@ -1,17 +1,6 @@
 import { hasClosed } from "./deadlines.js";
 import { store } from "./util.js";
 
-const CSS = "css/welcome.css";
-
-function injectCss() {
-  if (!document.querySelector(`link[href="${CSS}"]`)) {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = CSS;
-    document.head.appendChild(link);
-  }
-}
-
 const fmtDate = (d) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
 /** The next application deadline from today: secondary (31 Oct) or Reception (15 Jan), whichever comes first. */
@@ -53,8 +42,6 @@ const ICON_CHANCE = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12"
 const ICON_PLAN = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 9l2 2 3-3M8 15l2 2 3-3"/></svg>`;
 
 export function initWelcome({ applyPostcode, useMyLocation, explore }) {
-  injectCss();
-
   const d = nextDeadline(new Date());
   const deadlineText = d.phase === "secondary"
     ? `Applying for September ${d.entryYear}? Secondary deadline: ${fmtDate(d.date)}`
@@ -163,7 +150,7 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
     lastFocus = document.activeElement;
     wrap.hidden = false;
     document.body.classList.add("welcome-open");
-    requestAnimationFrame(() => postcode.focus());
+    requestAnimationFrame(() => postcode.focus({ preventScroll: true }));
   }
 
   function close({ fromPop = false, keepHistory = false } = {}) {
@@ -171,7 +158,7 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
     wrap.hidden = true;
     document.body.classList.remove("welcome-open");
     store.set("welcomed", true);
-    if (lastFocus && lastFocus.focus) lastFocus.focus();
+    if (lastFocus && lastFocus.focus) lastFocus.focus({ preventScroll: true });
     const hadEntry = pushed;
     pushed = false;
     if (hadEntry && !fromPop && !keepHistory) history.back();

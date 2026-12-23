@@ -1,7 +1,10 @@
-/* Welcome overlay + "Help me!" guide.
-   Injected with a <link> from welcome.js / helpme.js so index.html stays untouched. */
+/* Home page loading fixes, the welcome overlay and the "Help me!" guide. Loaded with index.html. */
 
 body.welcome-open, body.helpme-open { overflow: hidden; }
+
+@media (max-width: 860px) {
+  .filters-toggle[aria-expanded="false"] + .filters { display: none; }
+}
 
 /* ---------- Welcome ---------- */
 .welcome {
