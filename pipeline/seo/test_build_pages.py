@@ -99,9 +99,23 @@ class HelpersTest(unittest.TestCase):
                 self.assertEqual(seo.missing_figure({"notes": [note]}, "distance"), answer)
         self.assertEqual(seo.missing_figure({}, "distance"), seo.NOT_IN_FIGURES)
         # Each figure is judged on its own.
-        only_distance = {"notes": "Only the cut-off distance is published here; applications, PAN and breakdowns are not published here."}
-        self.assertEqual([seo.missing_figure(only_distance, k) for k in ("distance", "pan", "applications", "total_offers")],
-                         [seo.NOT_IN_FIGURES, seo.NOT_PUBLISHED, seo.NOT_PUBLISHED, seo.NOT_IN_FIGURES])
+        nothing = {"notes": "The council publishes no allocation figures for this school."}
+        self.assertEqual([seo.missing_figure(nothing, k) for k in ("distance", "pan", "applications", "total_offers")],
+                         [seo.NOT_PUBLISHED, seo.NOT_IN_FIGURES, seo.NOT_PUBLISHED, seo.NOT_PUBLISHED])
+
+    def test_what_one_page_leaves_out_is_not_proof_the_council_does_not_publish_it(self):
+        # Arrange: notes about the page, table or booklet that was read.
+        notes = ["Only the cut-off (last-offered) distance is published for Oakshire schools on this page; applications, PAN and admission-criteria breakdowns are not published here.",
+                 "Applications and distances are not published on this page; the distance is not published here.",
+                 "No furthest distance is printed for this school in this year."]
+        for note in notes:
+            for figure in ("distance", "pan", "applications", "total_offers"):
+                with self.subTest(note=note, figure=figure):
+                    # Act / Assert
+                    self.assertEqual(seo.missing_figure({"notes": [note]}, figure), seo.NOT_IN_FIGURES)
+        # A capacity is always set by the school, so a blank box in a booklet says nothing about it.
+        blank = {"notes": ["No applications, admission-number or distance-of-last-offer figures published for this school this year."]}
+        self.assertEqual(seo.missing_figure(blank, "pan"), seo.NOT_IN_FIGURES)
 
     def test_a_missing_newest_year_is_named_when_an_older_year_has_a_distance(self):
         # Arrange
@@ -125,6 +139,10 @@ class HelpersTest(unittest.TestCase):
                 # Assert
                 self.assertNotRegex(shown, r"docstring|parsed|machine|modelled|[a-z]_[a-z]")
                 self.assertTrue(shown.endswith("."))
+        # "This page" and "here" meant the council's page; on ours they would mean Schools in Reach.
+        page = seo.reader_note("Only the cut-off (last-offered) distance is published for Oakshire schools on this page; applications, PAN and admission-criteria breakdowns are not published here.")
+        self.assertIn("The council page we used gives only the last distance offered", page)
+        self.assertNotRegex(page, r"this page|\bhere\b")
         self.assertEqual(seo.reader_note("Offered to siblings first."), "Offered to siblings first.")
 
     def test_council_headings_promise_only_what_the_page_holds(self):
@@ -356,6 +374,29 @@ class BuildTest(unittest.TestCase):
         # Assert
         self.assertEqual(cells, {"Elm Primary": "2026: 0.40 mi", "Ash Primary": "Not in the figures we have", "Fir Primary": "Not published",
                                  "Bay Primary": "Not loaded yet", "Yew Prep": "Sets its own admissions"})
+
+    def test_an_all_through_school_missing_both_distances_says_why_for_each_intake(self):
+        # Arrange: no Reception record, and a Year 7 one that says why it has no distance.
+        through = {"urn": 200008, "name": "Both Ages", "phase": "All-through"}
+        year_seven = {"200008": {"years": {"2026": {"pan": 180, "notes": ["No distance is published for this school."]}}}}
+        other = {"urn": 200009, "name": "Elm Through", "phase": "All-through"}
+        # Act: alone, the table has no distance column; beside a school with a distance, it has a cell.
+        alone = self.add_council([through], {"secondary": year_seven})
+        beside = self.add_council([through, other], {"secondary": {**year_seven, "200009": {"years": {"2026": {"max_distance": 0.4}}}}})
+        # Assert
+        self.assertNotIn("not published by the council", alone)
+        self.assertIn("We have no last distances offered to show for these schools. Each school’s page says why.", alone)
+        self.assertIn('<span class="distance">Reception: not loaded yet</span><span class="distance">Year 7: not published</span>', beside)
+
+    def test_a_table_is_not_called_unpublished_when_one_of_its_schools_is_not_loaded(self):
+        # Arrange
+        schools = [{"urn": 200002, "name": "Ash High", "phase": "Secondary"}, {"urn": 200003, "name": "Fir High", "phase": "Secondary"}]
+        note = {"years": {"2026": {"pan": 120, "notes": ["No distance is published for this school."]}}}
+        # Act
+        text = self.add_council(schools, {"secondary": {"200002": note}})
+        # Assert
+        self.assertNotIn("not published by the council", text)
+        self.assertIn("Each school’s page says why.", text)
 
     def test_a_council_we_searched_without_success_is_not_called_not_loaded(self):
         # Act

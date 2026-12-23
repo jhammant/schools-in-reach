@@ -289,12 +289,12 @@ def has_distance(rec):
 NOT_LOADED = "Not loaded yet"  # no record: we have not done this school or council
 NOT_IN_FIGURES = "Not in the figures we have"  # a record without this figure
 NOT_PUBLISHED = "Not published"  # a record whose notes say the council does not publish it
-NO_FIGURES = r"publishes no allocation figures"
-NO_OUTCOMES = NO_FIGURES + r"|\bno [^.;:]*\boutcome data is centrally published"
+# The proof has to be about the council. That one page or table lacks a figure ("not published here", "not printed")
+# proves nothing. A capacity (PAN) is never called unpublished: every school has to set one in its admission arrangements.
+NO_OUTCOMES = r"publishes no allocation figures|\bno [^.;:]*\boutcome data is centrally published"
 UNPUBLISHED = {
-    "distance": re.compile(NO_OUTCOMES + r"|\bno\b[^.;:]*\bdistance\b[^.;:]*\b(published|printed)\b|\bdistance\b[^.;:]*\bnot published\b|\bdoes not publish\b[^.;:]*\bdistance\b", re.I),
-    "pan": re.compile(NO_FIGURES + r"|\bno\b[^.;:]*\badmission-number\b[^.;:]*\bpublished\b|\bPAN\b[^.;:]*\bnot published\b", re.I),
-    "applications": re.compile(NO_OUTCOMES + r"|\bno applications\b[^.;:]*\bpublished\b|\bapplications\b[^.;:]*\bnot published\b", re.I),
+    "distance": re.compile(NO_OUTCOMES + r"|\bno\b[^.;:]*\bdistance\b[^.;:]*\bpublished\b|\bdistance\b[^.;:]*\bnot published\b(?! (?:here|on this page))|\bdoes not publish\b[^.;:]*\bdistance\b", re.I),
+    "applications": re.compile(NO_OUTCOMES + r"|\bno applications\b[^.;:]*\bpublished\b", re.I),
     "total_offers": re.compile(NO_OUTCOMES, re.I),
 }
 
@@ -306,7 +306,8 @@ def year_notes(y):
 
 def missing_figure(y, figure):
     """Why a year's record lacks a figure, in the words its page shows."""
-    return NOT_PUBLISHED if any(UNPUBLISHED[figure].search(note) for note in year_notes(y)) else NOT_IN_FIGURES
+    proof = UNPUBLISHED.get(figure)
+    return NOT_PUBLISHED if proof and any(proof.search(note) for note in year_notes(y)) else NOT_IN_FIGURES
 
 
 # The data's notes are also written for whoever maintains the parsers. These say the same in a parent's words.
@@ -315,8 +316,11 @@ NOTE_WORDING = [(re.compile(pattern), text) for pattern, text in (
     (r"[:;] modelled here as [^.]*", ""),
     (r"Classified as faith_then_distance from the school's name and voluntary-aided status; this source does not publish each school's own admission-criteria order\.",
      "From its name and voluntary-aided status, this looks like a school that puts faith before distance. The figures do not give its own order of criteria."),
+    (r"Only the cut-off \(last-offered\) distance is published for \w+ schools on this page; applications, PAN and admission-criteria breakdowns are not published here\.",
+     "The council page we used gives only the last distance offered, not places (PAN), applications or how places were shared between the admission rules."),
+    (r"is not stated on these pages", "is not stated on the council’s pages"),
     (r"\"Not applicable\" is left as an unknown cut-off \(not assumed to mean every applicant was offered a place\)",
-     "Where the page says “Not applicable”, we show no distance rather than “all offered”"),
+     "Where the council’s page says “Not applicable”, we show no distance rather than “all offered”"),
     (r"are also not parsed here", "are not loaded here either"),
     (r"not parsed here", "not loaded here"),
     (r"so this is not recorded as all_offered", "so we do not show it as “all offered”"),
@@ -466,6 +470,11 @@ def latest_distances(records):
         return [text for _, rec in records if (text := latest_distance(rec))]
     if not any(latest_distance(rec) for _, rec in records):
         return []
+    return intake_answers(records)
+
+
+def intake_answers(records):
+    """Each intake's newest cut-off, or why there is none, labelled with the intake."""
     texts = [(intake, latest_distance(rec) or missing_distance(rec)) for intake, rec in records]
     return [f"{intake} {text}" if text[0].isdigit() else f"{intake}: {text[0].lower()}{text[1:]}" for intake, text in texts]
 
@@ -802,21 +811,24 @@ def council_heading(name, nation, cutoffs):
 
 def no_distances_note(group, items):
     """Why a table on a council page with some figures has no distance column; "" where councils hold none anyway."""
-    records = [rec for i in items for _, rec in i["admissions"] if rec.get("years")]
-    if records:
-        if all(missing_distance(rec) == NOT_PUBLISHED for rec in records):
-            return "Last distances offered at these schools are not published by the council. Ask each school."
+    answers = {missing_distance(rec) for i in items if i["admissions"] or not is_independent(i["school"]) for _, rec in i["admissions"] or [("", {})]}
+    if answers == {NOT_PUBLISHED}:
+        return "Last distances offered at these schools are not published by the council. Ask each school."
+    if answers == {NOT_IN_FIGURES}:
         return "The figures we have for these schools do not include last distances offered."
-    if group in ("Primary", "Secondary", "Middle", "All-through") and not all(is_independent(i["school"]) for i in items):
-        return "We have not loaded last distances offered for these schools yet. The council may publish them: ask its admissions team."
-    return ""
+    if answers == {NOT_LOADED}:
+        return "We have not loaded last distances offered for these schools yet. The council may publish them: ask its admissions team." if group in ("Primary", "Secondary", "Middle", "All-through") else ""
+    return "We have no last distances offered to show for these schools. Each school’s page says why." if answers else ""
 
 
 def distance_cell(item):
     last = latest_distances(item["admissions"])
     if not last:
-        records = [rec for _, rec in item["admissions"] if rec.get("years")]
-        last = [missing_distance(records[0])] if records else ["Sets its own admissions" if is_independent(item["school"]) else NOT_LOADED]
+        answers = list(dict.fromkeys(missing_distance(rec) for _, rec in item["admissions"]))
+        if len(answers) > 1:  # Reception and Year 7 for different reasons
+            last = intake_answers(item["admissions"])
+        else:
+            last = answers or ["Sets its own admissions" if is_independent(item["school"]) else NOT_LOADED]
     return "".join(f'<span class="distance">{esc(text)}</span>' for text in last) if len(last) > 1 else esc(last[0])
 
 
