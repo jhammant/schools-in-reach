@@ -7,14 +7,17 @@ import re
 import struct
 import unittest
 
+from pipeline.seo import build_pages as seo
+from pipeline.seo import test_build_pages as fixtures
+
 SITE = Path(__file__).resolve().parents[2] / "site"
 BASE = "https://www.schoolsinreach.com"
 PAGES = {"index.html": "/", "about.html": "/about.html", "apply.html": "/apply.html", "primary.html": "/primary.html", "faq.html": "/faq.html",
-         "privacy.html": "/privacy.html", "agents/index.html": "/agents/",
+         "privacy.html": "/privacy.html", "contact/index.html": "/contact/", "agents/index.html": "/agents/",
          "compare-catchment-checkers.html": "/compare-catchment-checkers.html"}
 # js/app.js starts analytics on the map; js/page-analytics.js on pages without map state.
 MEASURED = {"index.html": "js/app.js", "about.html": "js/page-analytics.js", "apply.html": "js/page-analytics.js", "primary.html": "js/page-analytics.js",
-            "faq.html": "js/page-analytics.js", "agents/index.html": "/js/page-analytics.js",
+            "faq.html": "js/page-analytics.js", "agents/index.html": "/js/page-analytics.js", "contact/index.html": "/js/page-analytics.js",
             "compare-catchment-checkers.html": "js/page-analytics.js"}
 
 
@@ -296,7 +299,7 @@ class AnswerPagesTest(unittest.TestCase):
         self.assertIn(BASE + "/compare-catchment-checkers.html", llms)
 
     def test_internal_links_and_anchors_on_answer_pages_resolve(self):
-        for name in ("index.html", "faq.html", "about.html", "compare-catchment-checkers.html", "apply.html", "primary.html"):
+        for name in ("index.html", "faq.html", "about.html", "compare-catchment-checkers.html", "apply.html", "primary.html", "privacy.html", "contact/index.html"):
             for href in Body(SITE / name).links:
                 if href.startswith(("http", "mailto:", "/council/", "/agents/")) or href in ("./", "/"):
                     continue
@@ -304,10 +307,113 @@ class AnswerPagesTest(unittest.TestCase):
                     # Arrange
                     path, _, anchor = href.partition("#")
                     target = SITE / (path.lstrip("/") or name)
+                    if path.endswith("/"):
+                        target /= "index.html"
                     # Act / Assert
                     self.assertTrue(target.is_file())
                     if anchor:
                         self.assertIn(anchor, Body(target).ids)
+
+
+class WhoRunsItTest(unittest.TestCase):
+    """Who runs the site, how to reach them, and what is said about cookies and adverts."""
+    TRUST_LINKS = ("/about.html", "/contact/", "/privacy.html")
+
+    def read(self, name):
+        return (SITE / name).read_text(encoding="utf-8")
+
+    def test_every_hand_written_page_ends_with_about_contact_and_privacy(self):
+        for name in PAGES:
+            with self.subTest(page=name):
+                # Arrange / Act
+                footers = re.findall(r"<footer\b.*?</footer>", self.read(name), re.S)
+                # Assert: one footer, carrying the same line as the generated pages.
+                self.assertEqual(len(footers), 1)
+                self.assertIn(seo.TRUST_LINKS, footers[0])
+
+    def test_generated_pages_end_with_about_contact_and_privacy(self):
+        # Arrange
+        fixture = fixtures.BuildTest("test_quality_gate_and_closed_exclusion")
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        pages = {"school": fixture.path(100001), "thin school": fixture.path(100002),
+                 "council": fixture.site / "council/test-and-vale/index.html", "council list": fixture.site / "council/index.html"}
+        for kind, path in pages.items():
+            with self.subTest(page=kind):
+                # Act
+                footer = re.search(r"<footer>.*?</footer>", path.read_text(encoding="utf-8"), re.S).group(0)
+                # Assert
+                for href in self.TRUST_LINKS:
+                    self.assertIn(f'<a href="{href}">', footer)
+
+    def test_about_contact_and_privacy_name_the_company_and_carry_the_address_without_javascript(self):
+        # Arrange
+        email = re.search(r'^  contactEmail: "([^"]+)"', self.read("js/config.js"), re.M).group(1)
+        for name in ("about.html", "contact/index.html", "privacy.html"):
+            with self.subTest(page=name):
+                # Act
+                source, text = self.read(name), Body(SITE / name).plain()
+                # Assert
+                self.assertIn(f'href="mailto:{email}">{email}</a>', source)
+                self.assertIn("ROLOZOLO LTD", text)
+                self.assertIn("Hammant Labs", text)
+                self.assertNotIn("coming soon", text.lower())
+
+    def test_contact_page_says_what_to_write_about_and_what_we_cannot_do(self):
+        # Arrange / Act
+        text = Body(SITE / "contact/index.html").plain()
+        # Assert
+        for words in ("distance", "missing", "privacy", "working days", "can't advise on your child's application"):
+            with self.subTest(words=words):
+                self.assertIn(words, text)
+
+    def test_contact_answers_with_and_without_the_slash_and_is_never_cached(self):
+        # Arrange
+        nginx = (SITE.parent / "deploy/railway/nginx.conf.template").read_text(encoding="utf-8")
+        # Act
+        block = re.search(r"^  location = /contact \{(.*)\}$", nginx, re.M)
+        # Assert: /contact/ is the folder's own index.html; /contact is served the same file.
+        self.assertTrue((SITE / "contact/index.html").is_file())
+        self.assertIsNotNone(block)
+        self.assertIn("try_files /contact/index.html =404;", block.group(1))
+        self.assertIn('add_header Cache-Control "no-cache, must-revalidate";', block.group(1))
+        # Served from two addresses, so nothing on the page may be relative to either.
+        self.assertEqual(re.findall(r'(?:href|src)="(?!/|https://|mailto:)[^"]*"', self.read("contact/index.html")), [])
+
+    def test_no_page_says_the_site_has_no_cookies_or_keeps_nothing(self):
+        for name in PAGES:
+            with self.subTest(page=name):
+                # Arrange / Act
+                text = Body(SITE / name).plain().lower()
+                # Assert: Google's adverts use cookies, and a web server keeps logs.
+                self.assertNotIn("no cookies", text)
+                self.assertNotIn("nothing is stored on our servers", text)
+
+    def test_privacy_page_tells_the_truth_about_adverts(self):
+        # Arrange
+        body = Body(SITE / "privacy.html")
+        # Act
+        text = body.plain()
+        # Assert: what Google requires a page with its adverts to say, and how to opt out.
+        self.assertIn("Third parties, including Google, use cookies to serve adverts", text)
+        self.assertIn("still use cookies or similar storage", text)
+        self.assertIn("https://adssettings.google.com", body.links)
+        self.assertIn("https://policies.google.com/technologies/partner-sites", body.links)
+        # ads.js fetches Google's script as the page opens, so nothing may promise that it waits.
+        for promise in ("only after that choice", "first see Google's consent message", "only if you agree"):
+            self.assertNotIn(promise, text)
+
+    def test_privacy_page_names_every_outside_service_the_pages_fetch_from(self):
+        # Arrange: hosts the map fetches from, and the words the page uses for them.
+        code = "".join(self.read(name) for name in ("index.html", "js/app.js", "js/area.js", "js/ads.js", "js/analytics.js", "js/config.js"))
+        text = Body(SITE / "privacy.html").plain()
+        for host, words in {"api.postcodes.io": "postcodes.io", "ipwho.is": "ipwho.is", "data.police.uk": "data.police.uk",
+                            "cdnjs.cloudflare.com": "cdnjs", "cdn.jsdelivr.net": "jsDelivr", "pagead2.googlesyndication.com": "Google AdSense",
+                            "eu.i.posthog.com": "PostHog"}.items():
+            with self.subTest(host=host):
+                # Act / Assert
+                self.assertIn(host, code)
+                self.assertIn(words, text)
 
 
 if __name__ == "__main__":

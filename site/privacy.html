@@ -44,45 +44,63 @@
   <h1>Privacy</h1>
   <p>Schools in Reach is a free guide for families choosing schools in England. This page explains, in plain English, what we do with your information and what we don't. Children may use this site, so we keep things deliberately simple and private.</p>
 
+  <h2>Who is responsible</h2>
+  <p>Schools in Reach is run by ROLOZOLO LTD, trading as <a href="https://hammantlabs.com/">Hammant Labs</a>. That company decides how your information is used here and answers for it (in UK GDPR terms, it is the data controller). Its email address is at the <a href="#contact">end of this page</a>.</p>
+
   <h2>No accounts</h2>
   <p>There are no user accounts and no login. We never ask for your name, your child's name, or your date of birth.</p>
   <p id="report-email">If you ask to be told when the “Your chances” report is ready, we store the email address you give and the time you gave it, and nothing else, in our own database on Amazon Web Services in London; we use it only to send you that one message, never share it or add it to our analytics, and delete it automatically by the end of January 2027.</p>
+  <p>If you email us, we keep your message and address so that we can reply. Estate agents who take our widget pay through Stripe, which handles their card details; we keep the email address, branch names and website addresses we need to run it.</p>
 
   <h2>What stays in your browser</h2>
-  <p>Three small things are saved on your own device, in your browser's local storage, and never leave it:</p>
+  <p>A few small things are saved on your own device, in your browser's local storage. We don't have a copy:</p>
   <ul>
     <li><strong>Your shortlist</strong> — the schools you've starred.</li>
     <li><strong>Your plan</strong> — anything you put in the "My plan" page.</li>
     <li><strong>Your last search</strong> — so the map opens where you left off.</li>
+    <li><strong>Small choices</strong> — such as primary or secondary, and that you've seen the welcome screen.</li>
   </ul>
   <p>You can clear all of it at any time by clearing this site's data in your browser.</p>
 
+  <h2>What our server records</h2>
+  <p>Like most websites, our web server keeps a log of the pages it is asked for: the page address, the time, your IP address and the type of browser. If you check your chances from a school's own page, the postcode you type there is part of the page address, so it can appear in that log. The server is hosted by Railway. We don't add the log to our analytics or use it to build a picture of you.</p>
+
   <h2>Which third parties see what</h2>
-  <p>To show you schools, distances and the neighbourhood, a few requests go to other services:</p>
+  <p>To show you schools, distances, the neighbourhood and adverts, your browser fetches a few things from other services. Each of them sees your IP address, as any website does, and:</p>
   <table>
     <thead><tr><th>What you do</th><th>Who we ask</th><th>What they see</th></tr></thead>
     <tbody>
-      <tr><td>Search a postcode</td><td>postcodes.io (ONS Postcode Directory)</td><td>The postcode you typed, to find its location</td></tr>
-      <tr><td>Decline precise location</td><td>ipwho.is</td><td>Your internet connection's rough location, to make a broad guess at where you are</td></tr>
-      <tr><td>Open the Area tab</td><td>data.police.uk</td><td>Approximate coordinates near your pin, to fetch local crime figures</td></tr>
-      <tr><td>View the map</td><td>Our own tile server</td><td>Which map tiles you load; no third-party map company sees your activity</td></tr>
-      <tr><td>Read a results list or a school page</td><td>Google AdSense</td><td>Your IP address and the page you are on, to choose a non-personalised advert; cookies only if you agree in Google's consent message</td></tr>
+      <tr><td>Search a postcode, use your location or move the pin</td><td>postcodes.io (ONS Postcode Directory)</td><td>The postcode you typed, or the coordinates of the pin, to match one to the other</td></tr>
+      <tr><td>Explore without a postcode, or decline precise location</td><td>ipwho.is</td><td>Your internet connection's rough location, to make a broad guess at where you are</td></tr>
+      <tr><td>Open the Area tab</td><td>data.police.uk</td><td>The coordinates of your pin, to fetch local crime figures</td></tr>
+      <tr><td>View the map</td><td>Our own tile server</td><td>Which map tiles you load; no third-party map company sees where you look</td></tr>
+      <tr><td>Open the map</td><td>cdnjs (Cloudflare) and jsDelivr</td><td>That your browser fetched the software that draws the map</td></tr>
+      <tr><td>Open a page</td><td>PostHog</td><td>The page you opened, to count visits; more on this below</td></tr>
+      <tr><td>Open the map, the About page or most school pages</td><td>Google AdSense</td><td>The page you are on, to choose a non-personalised advert; Google also uses cookies or similar storage, as explained below</td></tr>
     </tbody>
   </table>
-  <p>If you search a postcode and decline precise location, we make a rough guess from your internet connection using ipwho.is. It's approximate — not your exact address.</p>
+  <p>If you explore without a postcode, or decline precise location, we make a rough guess from your internet connection using ipwho.is. It's approximate — not your exact address.</p>
 
   <h2>Advertising and analytics</h2>
   <p>This site counts page views with PostHog, set to run without cookies and without storing anything on your device; it records the page you opened, which of a few buttons you pressed (such as starting an estate-agent trial or emailing us about one), and coarse things such as the council area and school phase, never your postcode, your coordinates, your child's details or anything that identifies you.</p>
-  <p>From December 2026 the site shows small, labelled Google AdSense adverts: one under the results list and one at the foot of each school page. They are non-personalised: Google picks them from the page you are on, not from a profile of you. Visitors in the UK, EEA and Switzerland first see Google's consent message and choose whether Google may use cookies or similar storage for advertising; adverts load only after that choice. Google still sees your IP address and the page you are on when an advert loads, as any website you fetch something from would. To change your choice later, clear this site's cookies in your browser and Google's consent message will ask again. Google's own notice explains its part: <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">how Google uses information from sites that use its services</a>.</p>
+  <p>From December 2026 the site shows small, labelled Google AdSense adverts: one under the results list and one at the foot of most school pages. They help pay for the site.</p>
+  <ul>
+    <li><strong>Cookies.</strong> Third parties, including Google, use cookies to serve adverts. Google's advertising cookies let Google and its partners serve adverts based on your visits to this site and to other sites on the internet.</li>
+    <li><strong>Ours are non-personalised.</strong> We ask Google to choose adverts from the page you are on, not from a profile of you. These adverts still use cookies or similar storage, for example to limit how often you see the same one and to count how many were shown.</li>
+    <li><strong>Your choice.</strong> Where the law requires it, as in the UK, Google has to ask you before it uses cookies for adverts. To change a choice you have made, clear this site's cookies and data in your browser, so that you have to be asked again. That clears your shortlist and plan too.</li>
+    <li><strong>Opting out.</strong> You can turn off personalised adverts from Google, here and on other sites, in <a href="https://adssettings.google.com" rel="noopener">Google's Ads Settings</a>.</li>
+  </ul>
+  <p>Google's own notice explains its part: <a href="https://policies.google.com/technologies/partner-sites" rel="noopener">how Google uses information from sites that use its services</a>.</p>
 
   <h2>Children using the site</h2>
   <p>This site is a guide for parents and carers, but children may look around it too. There is nothing here to message them, no social features, and nothing that identifies who they are. We keep the data collected to an absolute minimum for everyone, children included.</p>
 
   <h2>Your rights under UK GDPR</h2>
-  <p>Unless you've left your email address for the report or emailed us, we hold no personal data about you, so there is normally nothing to access, correct or delete. If you ever think we've collected something that identifies you, you have the right to ask about it and to ask us to delete it. You can contact us below.</p>
+  <p>Unless you've left your email address, written to us or taken our widget, the only thing we hold that could relate to you is the server log described above. You have the right to ask what we hold about you, and to have it corrected or deleted. To ask, email us at the address below and say what you'd like removed. If you're unhappy with our answer, you can complain to the <a href="https://ico.org.uk/make-a-complaint/" rel="noopener">Information Commissioner's Office</a>.</p>
 
-  <h2>Contact</h2>
+  <h2 id="contact">Contact</h2>
   <p>Questions about privacy? Email <a id="contact-email" href="mailto:hello@hammantlabs.com">hello@hammantlabs.com</a> and we'll get back to you.</p>
+  <footer class="site-footer"><p class="trust-links"><a href="/about.html">About</a> · <a href="/contact/">Contact</a> · <a href="/privacy.html">Privacy</a></p></footer>
 </main>
 </body>
 </html>

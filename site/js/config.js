@@ -11,6 +11,7 @@ export const CONFIG = {
   // Off since 10 Dec 2026 (Jon's call: shown 53 times, clicked once in 30 days). The report's endpoint
   // and privacy wording are untouched; set enabled back to true to show the panel again.
   parentsReport: { enabled: false, price: "£9.99", endsOn: "2027-01-15", notifyUrl: "https://pages.hammantlabs.com/sir-report/api/notify" },
-  // Also written into privacy.html, which has no script; pipeline/seo/test_widget.py fails if they differ.
+  // Also written into privacy.html, about.html and contact/index.html, so it shows without a script;
+  // pipeline/seo/test_widget.py and test_static_pages.py fail if they differ.
   contactEmail: "hello@hammantlabs.com",
 };

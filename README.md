@@ -177,7 +177,8 @@ a missing council register or malformed input fails the build. A school page abo
 Generated school and council pages optionally link to TermMinder using
 `pipeline/seo/crosslinks.json`. The map is read once per build; missing or invalid
 exports omit contextual links without affecting the school quality gate.
-Generated pages and `/agents/` share a small Hammant Labs footer and, like the
+Every page ends with the same About · Contact · Privacy line (`TRUST_LINKS` in `build_pages.py`, copied
+into the hand-written pages). Generated pages and `/agents/` share a small Hammant Labs footer and, like the
 about, apply, primary-applications and FAQ pages, initialise cookieless pageview analytics through
 `site/js/page-analytics.js`. The agents page
 also records trial CTA and copy-button clicks without snippet or postcode data.
@@ -297,8 +298,9 @@ makes the script show “Coming soon” instead.
 `CONFIG.agents.contactEmail` is the address in “Questions before you start? Email …” under
 the pricing button. It is written into `site/agents/index.html` too, so it shows without
 JavaScript; emptying the setting makes the script hide the line. The site-wide
-`CONFIG.contactEmail` is the address on `site/privacy.html`. `pipeline/seo/test_widget.py`
-fails if a page and its setting differ, so change both. The agents page also tells buyers
+`CONFIG.contactEmail` is the address on `site/privacy.html`, `site/about.html` and
+`site/contact/index.html`. `pipeline/seo/test_widget.py` and `pipeline/seo/test_static_pages.py`
+fail if a page and its setting differ, so change them together. The agents page also tells buyers
 that their card statement will read ROLOZOLO LTD (the Stripe account's statement name);
 change that wording if the statement name changes.
 After checkout, email the branch its ID and snippet within one working day.
