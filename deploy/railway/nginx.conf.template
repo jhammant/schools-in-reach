@@ -6,9 +6,10 @@ server {
   absolute_redirect off;
 
   # School Money lives on its own service (deploy/money/). Old /money/ links on this host go there,
-  # prefix stripped; $1 keeps the rest of the path and $is_args$args keeps any query string.
+  # prefix stripped; $1 keeps the rest of the path and $is_args$args keeps any query string. $1 goes into the
+  # Location header decoded, so it never takes a line break.
   location = /money { return 301 https://money.schoolsinreach.com/$is_args$args; }
-  location ~ ^/money/(.*)$ { return 301 https://money.schoolsinreach.com/$1$is_args$args; }
+  location ~ ^/money/([^\r\n]*)$ { return 301 https://money.schoolsinreach.com/$1$is_args$args; }
 
   # The per-council JSON and GeoJSON files compress very well.
   gzip on;
