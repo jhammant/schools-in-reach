@@ -1,5 +1,5 @@
 import { cssVar, esc, MILE } from "./util.js";
-import { state, admissionsFor, isFaithSchool } from "./state.js";
+import { state, admissionsFor, isFaithSchool, matchesPhase } from "./state.js";
 import { latestYear, groupsOf, distances, allOffered, chanceModel, chanceAt, CHANCE_CLASSES, chanceClass, heatBands } from "./admissions.js";
 import { getMap, heatShapes } from "./map.js";
 
@@ -34,7 +34,7 @@ let hoverRing = null;
 
 /** The outline for a school's latest year: inner = every band got in, outer = at least one band got in. */
 export function catchmentFor(school) {
-  const rec = admissionsFor(school.urn);
+  const rec = admissionsFor(school.urn, ui.phase);
   if (!rec) return null;
   const year = latestYear(rec);
   const y = rec.years[year];
@@ -48,7 +48,7 @@ export function catchmentFor(school) {
 
 const shortName = (name) => name.replace(/\s*(and Sixth Form|School and Sixth Form|Community School|Primary School|School|Academy)$/i, "").replace(/^The /, "") || name;
 const northOf = (lat, lon, meters) => [lat + meters / 111320, lon];
-const inPhase = (s) => (ui.phase === "primary" ? s._class.group === "primary" : ["secondary", "allthrough"].includes(s._class.group));
+const inPhase = (s) => matchesPhase(s, ui.phase);
 const pct = (c) => (c > 0.99 ? "99%+" : c < 0.01 ? "<1%" : `${Math.round(c * 100)}%`);
 
 export function initCatchments(selectSchool) {
@@ -222,7 +222,7 @@ function hexToRgb(hex) {
 function renderHeat(candidates) {
   const modelled = candidates
     .filter((s) => ui.includeFaith || !isFaithSchool(s))
-    .map((s) => ({ s, model: chanceModel(admissionsFor(s.urn) || { years: {} }) }))
+    .map((s) => ({ s, model: chanceModel(admissionsFor(s.urn, ui.phase) || { years: {} }) }))
     .filter(({ model }) => model?.kind === "distance");
   // A school that took everyone most years has no real distance limit: show it as "space nearby", not as heat.
   heatSchools = modelled.filter(({ model }) => chanceAt(model, MAX_MEANINGFUL_MILES) < 0.5);
@@ -376,7 +376,7 @@ export function highlightCatchment(urn) {
     heatOverlay?.setOpacity(1);
     const s = urn != null ? state.byUrn.get(urn) : null;
     if (!s || !ui.visible || ui.phase === "off" || !inPhase(s)) return;
-    const model = chanceModel(admissionsFor(s.urn) || { years: {} });
+    const model = chanceModel(admissionsFor(s.urn, ui.phase) || { years: {} });
     if (model?.kind !== "distance") return;
     heatOverlay?.setOpacity(0.25);
     hoverRing = L.layerGroup([

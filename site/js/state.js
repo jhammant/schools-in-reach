@@ -257,20 +257,48 @@ export const isFaithSchool = (s) => Boolean(s?.religious_character) && !/does no
 export function matchesPhase(s, wanted) {
   if (!wanted) return true;
   const { group, hasSixth } = s._class;
-  if (wanted === "primary") return group === "primary" || group === "allthrough";
-  if (wanted === "secondary") return group === "secondary" || group === "allthrough";
+  // The register can be behind: a "Secondary" whose council publishes Reception figures takes Reception children too.
+  if (INTAKES[wanted]) return group === wanted || group === "allthrough" || admissionsRecords(s.urn, wanted).length > 0;
   if (wanted === "post16") return group === "post16" || hasSixth;
   return group === wanted;
 }
 
-export function admissionsFor(urn) {
+/** What each phase's admissions figures are for, in the words families use. */
+export const INTAKES = { primary: "Reception", secondary: "Year 7" };
+
+/**
+ * Every admissions record a school has. An all-through school can have two, Reception and Year 7, with
+ * very different cut-offs, so a view that knows the phase asks for that intake only.
+ */
+export function admissionsRecords(urn, phase) {
   const s = state.byUrn.get(Number(urn));
   const a = s && state.laData.get(s._la)?.admissions;
-  if (!a) return null;
+  if (!a) return [];
   const key = String(urn);
-  if (a.secondary?.[key]) return { phase: "secondary", ...a.secondary[key] };
-  if (a.primary?.[key]) return { phase: "primary", ...a.primary[key] };
-  return null;
+  return (INTAKES[phase] ? [phase] : Object.keys(INTAKES)).filter((p) => a[p]?.[key]).map((p) => ({ phase: p, ...a[p][key] }));
+}
+
+/**
+ * One admissions record, or null. With "primary" or "secondary" it is that intake's or nothing, never the
+ * other intake's figures. Without a phase, use admissionsRecords wherever a school with both matters.
+ */
+export const admissionsFor = (urn, phase) => admissionsRecords(urn, phase).at(-1) || null;
+
+/** Whether a school takes children into both Reception and Year 7. */
+export const takesBothIntakes = (s) => Object.keys(INTAKES).every((phase) => matchesPhase(s, phase));
+
+/**
+ * One piece of HTML per admissions record. When the view hasn't chosen a phase and the school takes both
+ * intakes, each says which one it is for, even if we only have figures for one of them.
+ */
+export function perIntake(s, html, phase) {
+  const named = !INTAKES[phase] && takesBothIntakes(s);
+  return admissionsRecords(s.urn, phase)
+    .map((rec) => {
+      const part = html(rec);
+      return part && named ? `<div><span class="small muted">${INTAKES[rec.phase]}</span> ${part}</div>` : part;
+    })
+    .join("");
 }
 
 /** Whether we hold any admissions allocation data for a school's council. */
