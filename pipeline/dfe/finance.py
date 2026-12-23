@@ -212,8 +212,7 @@ def _read_aar(path: Path) -> list[dict]:
 
 
 def _merge_academy_rows(rows: list[dict]) -> dict:
-    """An academy that changed trust mid-year has one row per trust: sum the money, and the months it covers.
-    A trust's row can be published with its money blank; its months are left out, so the year stays part-year."""
+    """An academy that changed trust mid-year has one row per trust: sum the money."""
     if len(rows) == 1:
         return rows[0]
     rows = sorted(rows, key=lambda r: (r.get("date_joined") or 0))
@@ -221,8 +220,7 @@ def _merge_academy_rows(rows: list[dict]) -> dict:
     for key in MONEY_KEYS:
         values = [r[key] for r in rows if r.get(key) is not None]
         merged[key] = sum(values) if values else None
-    with_money = [r for r in rows if r.get("total_income") is not None and r.get("total_expenditure") is not None]
-    merged["period_months"] = sum(r.get("period_months") or 0 for r in with_money) or None
+    merged["period_months"] = sum(r.get("period_months") or 0 for r in rows) or None
     return merged
 
 
