@@ -4,17 +4,6 @@ import { chanceModel, chanceAt, RULE_CAVEATS } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
 import { hasClosed } from "./deadlines.js";
 
-const CSS = "css/welcome.css";
-
-function injectCss() {
-  if (!document.querySelector(`link[href="${CSS}"]`)) {
-    const link = document.createElement("link");
-    link.rel = "stylesheet";
-    link.href = CSS;
-    document.head.appendChild(link);
-  }
-}
-
 const fmtDate = (d) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const fmtDateShort = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
 
@@ -25,8 +14,6 @@ function nextWorkingDay(d) {
 }
 
 export function initHelpMe({ selectSchool, applyPostcode }) {
-  injectCss();
-
   const thisYear = new Date().getFullYear();
   let step = 0;
   let entry = null; // { phase, entryYear, applyFrom, deadline, offerDay }
@@ -347,7 +334,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
     sheet.classList.add("open");
     backdrop.hidden = false;
     render();
-    requestAnimationFrame(() => nextBtn.focus());
+    requestAnimationFrame(() => nextBtn.focus({ preventScroll: true }));
   }
 
   function closeGuide({ fromPop = false, keepHistory = false } = {}) {
@@ -355,7 +342,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
     sheet.classList.remove("open");
     backdrop.hidden = true;
     document.body.classList.remove("helpme-open");
-    btn.focus();
+    btn.focus({ preventScroll: true });
     const hadEntry = pushed;
     pushed = false;
     if (hadEntry && !fromPop && !keepHistory) history.back();
