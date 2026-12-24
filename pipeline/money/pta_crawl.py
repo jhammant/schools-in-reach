@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import http.client
+import ipaddress
 import json
 import os
 import random
@@ -808,8 +809,59 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class PrivateAddress(OSError):
+    """A school website, or a redirect from one, that leads to this computer or a private network."""
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")         # RFC 6052: an IPv4 address behind a translator
+_IPV6_INTERNET = ipaddress.ip_network("2000::/3")     # all the public IPv6 addresses given out so far
+
+
+def _is_public(address) -> bool:
+    ip = ipaddress.ip_address(address.split("%", 1)[0])
+    if ip.version == 6:
+        if ip.ipv4_mapped or ip in _NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip not in _IPV6_INTERNET:
+            return False
+    return ip.is_global and not ip.is_multicast
+
+
+def _connect_public(*args, **kwargs):
+    """socket.create_connection, closed before anything is sent unless the far end has a public address. Checked on
+    the open connection, so it holds for every redirect hop and robots.txt, whatever the name resolved to before."""
+    sock = socket.create_connection(*args, **kwargs)
+    try:
+        address = sock.getpeername()[0]
+        if not _is_public(address):
+            raise PrivateAddress(f"not a public address: {address}")
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+class _PublicOnly:
+    """A urllib handler whose connections are made by _connect_public."""
+
+    def do_open(self, http_class, req, **kwargs):
+        def connection(*args, **options):
+            conn = http_class(*args, **options)
+            conn._create_connection = _connect_public
+            return conn
+        return super().do_open(connection, req, **kwargs)
+
+
+class _PublicHTTPHandler(_PublicOnly, urllib.request.HTTPHandler):
+    pass
+
+
+class _PublicHTTPSHandler(_PublicOnly, urllib.request.HTTPSHandler):
+    pass
+
+
 # The unverified context is used only after a certificate failure on a school's public homepage (read-only).
-_OPENERS = {verify: urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=context))
+_OPENERS = {verify: urllib.request.build_opener(_NoRedirect, _PublicHTTPHandler, _PublicHTTPSHandler(context=context))
             for verify, context in ((True, ssl.create_default_context()), (False, ssl._create_unverified_context()))}
 
 
@@ -887,7 +939,7 @@ def is_challenge(status, text) -> bool:
 def transient(page) -> bool:
     """A failed page worth another try on --resume: no answer, a 5xx or 429, or an unreachable robots.txt."""
     err = page.err or ""
-    if page.status != "error" or err in ("too_many_redirects", "redirect_to_skipped"):
+    if page.status != "error" or err in ("too_many_redirects", "redirect_to_skipped", "PrivateAddress"):
         return False
     return not (re.fullmatch(r"http_[34]\d\d", err) and err not in ("http_408", "http_429"))
 
