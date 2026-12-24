@@ -9,6 +9,7 @@ const source = async (name) => (await readFile(new URL(name, import.meta.url), "
 const analytics = await source("analytics.js");
 const page = await source("page-analytics.js");
 const agents = await source("agents.js");
+const widget = await readFile(new URL("../widget.js", import.meta.url), "utf8");
 let count = 0;
 async function test(name, run) { await run(); count++; console.log(`PASS ${name}`); }
 
@@ -265,5 +266,63 @@ await test("a personalised outbound link pre-fills the form after its postcode i
   assert.equal(nodes["#demo-postcode-input"].value, "N16 8AA");
   assert.equal(nodes["#demo-postcode"].textContent, "N16 8AA");
   assert.equal(context.window.posthog, undefined);
+});
+await test("the real widget loader uses form postcodes before and after mounting", () => {
+  for (const readyState of ["loading", "complete"]) {
+    // Arrange: use the actual async loader with either DOM readiness order.
+    const { context, nodes } = setup();
+    const demo = nodes[".demo[data-schools-in-reach]"];
+    const frames = [], listeners = {};
+    demo.dataset.agent = "demo";
+    demo.dataset.phase = "primary";
+    demo.appendChild = frame => frames.push(frame);
+    demo.querySelector = () => frames[0] || null;
+    context.document.currentScript = { src: "https://www.schoolsinreach.com/widget.js" };
+    context.document.readyState = readyState;
+    context.document.addEventListener = (name, callback) => { listeners[name] = callback; };
+    context.document.createElement = () => ({ style: {}, contentWindow: {} });
+    const selectAll = context.document.querySelectorAll;
+    context.document.querySelectorAll = selector => selector === "[data-schools-in-reach]" ? [demo] : selectAll(selector);
+    context.window.addEventListener = (name, callback) => { listeners[name] = callback; };
+    vm.runInContext(widget, context);
+    vm.runInContext(agents, context);
+
+    // Act: type a listing postcode, then finish any pending widget mount.
+    nodes["#demo-postcode-input"].value = "n16 8aa";
+    nodes["#demo-postcode-form"].events.submit({ preventDefault() {} });
+    listeners.DOMContentLoaded?.();
+    const firstFrame = frames[0];
+    assert.equal(new URL(firstFrame.src).searchParams.get("postcode"), "N16 8AA");
+    nodes["#demo-postcode-input"].value = "se13 7ja";
+    nodes["#demo-postcode-form"].events.submit({ preventDefault() {} });
+    listeners.message({ origin: "https://www.schoolsinreach.com", source: firstFrame.contentWindow,
+      data: { type: "sir:height", height: 650 } });
+
+    // Assert: retarget the mounted frame without losing its settings or sizing.
+    assert.equal(frames.length, 1);
+    const url = new URL(firstFrame.src);
+    assert.equal(url.searchParams.get("postcode"), "SE13 7JA");
+    assert.equal(url.searchParams.get("agent"), "demo");
+    assert.equal(url.searchParams.get("phase"), "primary");
+    assert.equal(firstFrame.style.height, "650px");
+    const events = context.window.posthog.filter(call => call[0] === "capture");
+    assert.equal(events.length, 2);
+    assert.ok(events.every(call => call[1] === "agents_demo_personalised" && Object.keys(call[2]).length === 0));
+  }
+});
+await test("the postcode form remains usable when analytics is disabled or fails", () => {
+  for (const key of ["", CONFIG.posthog.key]) {
+    // Arrange
+    const { context, nodes } = setup(key);
+    if (key) context.window.posthog.capture = () => { throw new Error("Analytics unavailable"); };
+    vm.runInContext(agents, context);
+    // Act
+    nodes["#demo-postcode-input"].value = "N16 8AA";
+    nodes["#demo-postcode-form"].events.submit({ preventDefault() {} });
+    // Assert
+    assert.equal(nodes[".demo[data-schools-in-reach]"].dataset.postcode, "N16 8AA");
+    assert.equal(nodes["#demo-postcode-error"].textContent, "");
+    assert.equal(nodes["#demo-postcode-form"].hidden, false);
+  }
 });
 console.log(`${count} page analytics tests passed`);
