@@ -42,7 +42,7 @@ export function createLimiter({ max = 5, windowMs = 10 * 60 * 1000 } = {}) {
   };
 }
 
-/** The connection an address belongs to: itself for IPv4, its /64 for IPv6, where one line has that whole block. */
+/** The connection an address belongs to: itself for IPv4, its /56 for IPv6, the block a home line usually gets. */
 export function connectionOf(ip) {
   const address = String(ip || "").toLowerCase().split("%")[0];
   if (!address.includes(":") || address.includes(".")) return address.replace(/^::ffff:/, "");
@@ -51,7 +51,9 @@ export function connectionOf(ip) {
   const right = tail ? tail.split(":") : [];
   const gap = tail === undefined ? 0 : Math.max(0, 8 - left.length - right.length);
   const groups = [...left, ...Array(gap).fill("0"), ...right];
-  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+  const block = groups.slice(0, 4).map((group) => parseInt(group, 16) || 0);
+  block[3] &= 0xff00;
+  return `${block.map((n) => n.toString(16)).join(":")}::/56`;
 }
 
 function reply(status, body, origin) {
