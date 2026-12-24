@@ -62,17 +62,19 @@ test("only matching source and origin can resize", () => {
   assert.equal(frame.style.height, "350px");
 });
 
-const schools = Array.from({ length: 14 }, (_, i) => ({ urn: 100001 + i, name: i === 0 ? '<script>school</script>' : `School ${i}`, phase: i % 2 ? "Primary" : "Secondary", lat: 51.55 + i * 0.001, lon: -0.06 }));
+const schools = Array.from({ length: 14 }, (_, i) => ({ urn: 100001 + i, name: i === 0 ? '<script>school</script>' : `School ${i}`, phase: i === 2 ? "All-through" : i % 2 ? "Primary" : "Secondary", lat: 51.55 + i * 0.001, lon: -0.06 }));
+const cutoffs = (phase, allThrough) => Object.fromEntries(schools.filter((s) => [phase, "All-through"].includes(s.phase)).map((s) => [s.urn, { years: { 2026: { max_distance: s.phase === phase ? 0.8 : allThrough } } }]));
 const fixtures = {
   "/agents.json": [{ id: "demo", status: "active", domains: ["listing.example"] }],
   "/embed/slugs/999.json": Object.fromEntries(schools.map((s) => [s.urn, `school-${s.urn}`])),
   "/data/england/las.json": { las: [{ la_code: "999", bbox: [-0.1, 51.5, 0, 51.6], centroid: [51.55, -0.06] }] },
   "/data/la/999/schools.json": { schools },
   "/data/la/999/ofsted.json": { schools: Object.fromEntries(schools.map((s) => [s.urn, { latest: { kind: "graded", date: "2025-01-01", overall_effectiveness: "Good" } }])) },
-  "/data/la/999/admissions.json": { primary: Object.fromEntries(schools.map((s) => [s.urn, { years: { 2026: { max_distance: 0.8 } } }])) },
+  "/data/la/999/admissions.json": { primary: cutoffs("Primary", 0.1), secondary: cutoffs("Secondary", 0.8) },
 };
 const requests = [];
-let mode = "ok", elements, messages, finished;
+let mode = "ok", elements, messages, finished, registryFailures = 0;
+const previewLine = /<p id="preview"[^>]*>/.exec(await readFile(new URL("../embed/index.html", import.meta.url), "utf8"))[0];
 globalThis.fetch = async (input) => {
   const url = String(input);
   requests.push(url);
@@ -80,13 +82,17 @@ globalThis.fetch = async (input) => {
     if (mode === "offline") throw new Error("Offline fixture");
     return { ok: mode !== "404", status: mode === "404" ? 404 : 200, json: async () => ({ result: { latitude: 51.55, longitude: -0.06, postcode: "E8 1DY" } }) };
   }
-  if (mode === "registry-error" && url === "/agents.json") throw new Error("Registry unavailable");
+  if (url === "/agents.json" && registryFailures > 0) {
+    registryFailures--;
+    throw new Error("Registry unavailable");
+  }
   if (mode === "slugs-error" && url.startsWith("/embed/slugs/")) throw new Error("Slugs unavailable");
   return { ok: true, json: async () => fixtures[url] || {} };
 };
 let run = 0;
 async function render(search, referrer = "https://listing.example/property") {
   elements = Object.fromEntries(["#status", "#widget", "#credit", "#preview", "#schools"].map((id) => [id, new Element()]));
+  elements["#preview"].hidden = /\shidden\b/.test(previewLine); // as the page ships it
   elements["#credit"].href = "https://www.schoolsinreach.com/?utm_source=widget&utm_medium=embed&utm_campaign=preview";
   messages = [];
   const complete = new Promise((resolve) => { finished = resolve; });
@@ -117,6 +123,12 @@ test("rows create safe text, generated links and visible dated inspections", () 
   assert.equal(row.children[0].children[0].children.length, 0);
   assert.match(row.children[1].textContent, /Good · Jan 2025/);
 });
+test("an all-through school shows its Reception cut-off under Primary and its Year 7 one under Secondary", () => {
+  const lines = rows().filter((r) => r.children[0].children[0].textContent === "School 2").map((r) => r.children[2].textContent);
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /in 0 of 1 published years/);
+  assert.match(lines[1], /in 1 of 1 published years/);
+});
 test("widget sends content height and campaign credit", () => {
   assert.equal(messages.at(-1).type, "sir:height");
   assert.equal(messages.at(-1).height, 600);
@@ -127,6 +139,7 @@ test("unapproved host renders three preview rows without chances", () => {
   assert.equal(rows().length, 3);
   assert.ok(rows().every((r) => r.children.length === 2));
   assert.equal(elements["#preview"].hidden, false);
+  assert.match(elements["#status"].textContent, / · Preview$/);
 });
 await render("?postcode=E81DY&agent=demo&phase=secondary");
 test("phase restriction renders one section of five", () => {
@@ -145,9 +158,51 @@ test("network failure retains fallback and credit", () => {
   assert.match(elements["#status"].textContent, /temporarily unavailable/);
   assert.ok(elements["#credit"].href.startsWith("https://www.schoolsinreach.com/"));
 });
-mode = "registry-error";
-await render("?postcode=E81DY&agent=demo");
-test("registry failure fails to preview", () => assert.equal(rows().length, 3));
+// Registry failures: run the pause before the retry at once, noting its length and whether the
+// sales link was on screen while the widget waited.
+const realSetTimeout = globalThis.setTimeout;
+async function renderWithRegistryFailures(failures, search) {
+  const pauses = [];
+  mode = "ok";
+  requests.length = 0;
+  registryFailures = failures;
+  globalThis.setTimeout = (callback, ms) => { pauses.push({ ms, linkShown: !elements["#preview"].hidden }); queueMicrotask(callback); };
+  try { await render(search); } finally { globalThis.setTimeout = realSetTimeout; registryFailures = 0; }
+  return { pauses, tries: requests.filter((url) => url === "/agents.json").length };
+}
+const blip = await renderWithRegistryFailures(1, "?postcode=E81DY&agent=demo");
+test("one failed registry fetch is retried after a short pause and the agent gets the full widget", () => {
+  assert.equal(blip.tries, 2);
+  assert.equal(blip.pauses.length, 1);
+  assert.ok(blip.pauses[0].ms >= 250 && blip.pauses[0].ms <= 3000);
+  assert.equal(blip.pauses[0].linkShown, false);
+  assert.equal(elements["#widget"].dataset.tier, "full");
+  assert.equal(rows().length, 10);
+  assert.equal(elements["#preview"].hidden, true);
+});
+const outage = await renderWithRegistryFailures(Infinity, "?postcode=E81DY&agent=demo");
+test("registry failure with an agent id shows schools without the sales link or preview label", () => {
+  assert.equal(outage.tries, 2);
+  assert.equal(outage.pauses[0].linkShown, false);
+  assert.equal(rows().length, 3);
+  assert.ok(rows().every((r) => r.children.length === 2));
+  assert.equal(elements["#preview"].hidden, true);
+  assert.equal(elements["#status"].textContent, "Nearest schools to E8 1DY");
+});
+for (const search of ["?postcode=E81DY", "?postcode=E81DY&agent=preview"]) {
+  await renderWithRegistryFailures(Infinity, search);
+  test(`registry failure without an agent id still shows the preview and sales link (${search})`, () => {
+    assert.equal(rows().length, 3);
+    assert.equal(elements["#preview"].hidden, false);
+    assert.equal(elements["#status"].textContent, "Nearest schools to E8 1DY · Preview");
+  });
+}
+await render("?postcode=E81DY&agent=not-listed");
+test("an agent id missing from a registry that loaded still gets the preview and sales link", () => {
+  assert.equal(rows().length, 3);
+  assert.equal(elements["#preview"].hidden, false);
+  assert.match(elements["#status"].textContent, / · Preview$/);
+});
 mode = "slugs-error";
 await render("?postcode=E81DY&agent=demo");
 test("missing generated map fails gracefully without broken school links", () => {

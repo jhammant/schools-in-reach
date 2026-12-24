@@ -265,15 +265,169 @@ class FlagsTest(unittest.TestCase):
         self.assertEqual(s["m"]["total_income"]["2022-23"]["r"], series._pounds(deflator.to_real(1_000_000, "2022/23", "AAR")))
 
 
+MAT = "Multi Academy Trust (MAT)"
+
+
+def academy_rows() -> list[dict]:
+    """Mossbourne-like AAR years: own reserves, then two pooled £0 years, then a trust-inclusive latest year."""
+    own = {"2019/20": 3_961_000, "2020/21": 4_028_000, "2021/22": 4_237_000, "2022/23": 0, "2023/24": 0, "2024/25": 0}
+    rows = [row(y, revenue_reserve=v, trust_type=MAT, pupils=1_440, total_income=14_000_000) for y, v in own.items()]
+    rows[-1]["revenue_reserve_incl_trust_share"] = 3_087_254
+    return rows
+
+
+def federation_rows() -> list[dict]:
+    """Grazebrook-like federation lead returns: ~1,550 pupils most years, one school's 437 and 456 in two."""
+    pupils = {"2018-19": 1551.5, "2019-20": 1558.5, "2020-21": 1532, "2021-22": 437, "2022-23": 456,
+              "2023-24": 1541.5, "2024-25": 1793.5, "2025-26": 1749.5}
+    income = {"2018-19": 10_797_922, "2019-20": 11_394_535, "2020-21": 11_376_690, "2021-22": 12_591_743,
+              "2022-23": 13_269_049, "2023-24": 13_925_463, "2024-25": 16_620_883, "2025-26": 18_281_709}
+    return [row(y, pupils=p, total_income=income[y], total_expenditure=income[y] - 50_000, revenue_reserve=1_500_000,
+                federated="Lead school", lead_laestab="2042864") for y, p in pupils.items()]
+
+
+class ReserveBasisTest(unittest.TestCase):
+    """C3: one reserve basis per school, the one status.assess's headline uses."""
+
+    def test_council_run_school_is_own_basis_with_every_year(self):
+        # Arrange
+        rows = [row("2023-24"), row("2024-25", revenue_reserve=40_000)]
+        # Act
+        result = series.school_series(rows)
+        # Assert
+        self.assertEqual(result["reserve_basis"], "own")
+        self.assertEqual(series.reserve_basis(rows), "own")
+        self.assertEqual(set(result["m"]["revenue_reserve"]), {"2023-24", "2024-25"})
+        self.assertNotIn("revenue_reserve_own", result["m"])
+        self.assertEqual(result["flags"]["reserve_basis_missing"], [])
+
+    def test_trust_basis_never_fills_a_year_from_the_own_figure(self):
+        # Arrange
+        rows = academy_rows()
+        # Act
+        result = series.school_series(rows)
+        # Assert
+        self.assertEqual(result["reserve_basis"], "incl_trust_share")
+        self.assertEqual(result["m"]["revenue_reserve"], {"2024-25": {"v": 3_087_254, "pp": 2144, "r": result["m"]["revenue_reserve"]["2024-25"]["r"],
+                                                                      "rpp": result["m"]["revenue_reserve"]["2024-25"]["rpp"]}})
+        self.assertEqual(result["flags"]["reserve_basis_missing"], ["2019-20", "2020-21", "2021-22", "2022-23", "2023-24"])
+        self.assertEqual(result["m"]["revenue_reserve_own"]["2021-22"]["v"], 4_237_000)
+        self.assertEqual(result["m"]["revenue_reserve_own"]["2024-25"]["v"], 0)
+        self.assertEqual(result["flags"]["reserve_held_by_trust"], ["2022-23", "2023-24", "2024-25"])
+
+    def test_latest_series_reserve_equals_the_status_headline(self):
+        # Arrange: council-run, trust basis, pooled own basis, and deficit fixtures
+        fixtures = {
+            "council": [row("2023-24"), row("2024-25", revenue_reserve=-71_496)],
+            "trust basis": academy_rows(),
+            "pooled": academy_rows()[:-1],
+            "lubavitch": [row("2023/24", revenue_reserve=0, trust_type=MAT),
+                          row("2024/25", revenue_reserve=274_000, revenue_reserve_incl_trust_share=-284_662, trust_type=MAT)],
+            "gold": gold_rows()[1],
+        }
+        for name, rows in fixtures.items():
+            with self.subTest(name):
+                # Act
+                result = series.school_series(rows)
+                headline = series.status.assess(rows)
+                latest = result["years"][-1]
+                # Assert
+                self.assertEqual(result["m"]["revenue_reserve"][latest]["v"], round(headline["reserve"]))
+                self.assertEqual(result["reserve_basis"], headline["reserve_basis"])
+
+    def test_suspect_reserve_keys_follow_the_basis(self):
+        # Arrange
+        rows = academy_rows()
+        rows[-1]["suspect"] = ["revenue_reserve_incl_trust_share"]
+        rows[-2]["suspect"] = ["revenue_reserve"]
+        # Act
+        flags = series.school_series(rows)["flags"]["suspect"]
+        # Assert
+        self.assertEqual(flags["2024-25"], ["revenue_reserve_incl_trust_share", "revenue_reserve"])
+        self.assertEqual(flags["2023-24"], ["revenue_reserve_own"])
+
+    def test_helpers_read_one_basis_only(self):
+        r = academy_rows()[0]
+        self.assertEqual(series.reserve_on_basis(r, "own"), 3_961_000)
+        self.assertIsNone(series.reserve_on_basis(r, "incl_trust_share"))
+
+
+class SuspectPupilsTest(unittest.TestCase):
+    """C5: years whose pupil count doesn't match the money."""
+
+    def test_federation_lead_years_with_one_schools_pupils_are_flagged(self):
+        # Arrange
+        rows = federation_rows()
+        # Act
+        odd = series.suspect_pupils(rows)
+        result = series.school_series(rows)
+        # Assert
+        self.assertEqual(odd, {"2022-03": ["pupils"], "2023-03": ["pupils"]})
+        self.assertEqual(result["flags"]["suspect"], {"2021-22": ["pupils"], "2022-23": ["pupils"]})
+        self.assertIn("pp", result["m"]["total_expenditure"]["2021-22"])  # kept, greyed by the flag
+
+    def test_pupils_and_money_moving_together_is_not_flagged(self):
+        # Arrange: Holmleigh-like, an amalgamation: pupils 1.7x and income 1.75x
+        rows = [row(f"{y}-{str(y + 1)[2:]}", pupils=215, total_income=1_700_000) for y in range(2018, 2025)]
+        rows.append(row("2025-26", pupils=373, total_income=3_411_517))
+        # Act / Assert
+        self.assertEqual(series.suspect_pupils(rows), {})
+
+    def test_tiny_counts_are_flagged_and_two_years_are_not_compared(self):
+        tiny = [row("2023-24", pupils=4), row("2024-25", pupils=5)]
+        two = [row("2023-24", pupils=1500), row("2024-25", pupils=450)]
+        self.assertEqual(series.suspect_pupils(tiny), {"2024-03": ["pupils"], "2025-03": ["pupils"]})
+        self.assertEqual(series.suspect_pupils(two), {})
+
+    def test_federation_years_give_the_pta_no_per_pupil_figure(self):
+        # Arrange: Grazebrook-like, a federation lead whose PTA is one school's (charity 1084738, year to August 2025)
+        rows = federation_rows()
+        pta = [charity(1084738, [("2025-08", 25_000, 11_440), ("2024-08", 20_770, 21_485)])]
+        # Act
+        result = series.school_series(rows, pta)
+        # Assert: the PTA keeps its totals but is never divided by the whole federation's 1,793.5 pupils
+        self.assertEqual(result["flags"]["federation_years"], sorted(r["year"] for r in rows))
+        self.assertEqual(result["pta"]["2024-25"]["income"], 25_000)
+        self.assertIsNone(result["pta"]["2024-25"]["income_pp"])
+        self.assertIsNone(result["pta"]["2023-24"]["spend_pp"])
+
+    def test_a_school_outside_a_federation_has_no_federation_years(self):
+        # Arrange
+        rows = [row("2023-24"), row("2024-25")]
+        pta = [charity(1, [("2025-08", 20_000, 10_000)])]
+        # Act
+        result = series.school_series(rows, pta)
+        # Assert
+        self.assertEqual(result["flags"]["federation_years"], [])
+        self.assertEqual(result["pta"]["2024-25"]["income_pp"], 100)
+
+    def test_row_suspect_pupils_merges_without_duplicates(self):
+        rows = federation_rows()
+        rows[3]["suspect"] = ["pupils"]
+        self.assertEqual(series.school_series(rows)["flags"]["suspect"]["2021-22"], ["pupils"])
+
+
+class FallingRollsRunTest(unittest.TestCase):
+    def test_a_recent_fall_after_overall_growth_keeps_the_run(self):
+        # Arrange: Parkhill-like, 362 rising to 470 then falling three years to 442
+        counts = [362, 400, 470, 460, 450, 442]
+        rows = [row(f"{2019 + i}-{str(2020 + i)[2:]}", pupils=c) for i, c in enumerate(counts)]
+        # Act
+        flag = series.school_series(rows)["flags"]["falling_rolls"]
+        # Assert
+        self.assertGreater(flag["change"], 0)
+        self.assertEqual(flag["run"], {"from_year": "2021-22", "from": 470.0, "to": 442.0, "years": 3})
+
+
 class PtaYearTest(unittest.TestCase):
     def test_return_goes_in_the_school_year_holding_its_period_end(self):
         # Arrange / Act / Assert
-        self.assertEqual(series.pta_year("2023-03", "CFR"), "2022-23")
-        self.assertEqual(series.pta_year("2023-04", "CFR"), "2023-24")
-        self.assertEqual(series.pta_year("2025-08", "CFR"), "2025-26")
-        self.assertEqual(series.pta_year("2025-08", "AAR"), "2024-25")
-        self.assertEqual(series.pta_year("2025-09", "AAR"), "2025-26")
-        self.assertEqual(series.pta_year("2024-12-31", "AAR"), "2024-25")
+        cases = (("2023-03", "2022-23"), ("2023-04", "2022-23"), ("2025-08", "2024-25"),
+                 ("2025-09", "2025-26"), ("2024-12-31", "2024-25"))
+        for source in ("CFR", "AAR"):
+            for period_end, expected in cases:
+                with self.subTest(source=source, period_end=period_end):
+                    self.assertEqual(series.pta_year(period_end, source), expected)
         self.assertIsNone(series.pta_year("2024", "CFR"))
         self.assertIsNone(series.pta_year(None, "CFR"))
         self.assertIsNone(series.pta_year("2024-13", "CFR"))
@@ -308,26 +462,30 @@ class PtaSeriesTest(unittest.TestCase):
         self.assertEqual((pta["2023-24"]["income"], pta["2023-24"]["spend"], pta["2023-24"]["income_pp"]), (10_000, 5_000, 100))
 
     def test_charities_summed_with_lowest_confidence_and_largest_contributor(self):
-        # Arrange: a high-confidence match and an LLM match in the same school year; one review-flagged charity.
+        # Arrange: a high-confidence match and an LLM match in the same academic year; one review-flagged charity.
+        # Move the August returns to 2024 so they still share 2023-24 with the December 2023 return.
         rows = [row("2023-24", pupils=200)]
-        records = [charity(1, [("2023-08", 4_000, 3_000)], match={"method": "postcode", "confidence": "high"}),
+        records = [charity(1, [("2024-08", 4_000, 3_000)], match={"method": "postcode", "confidence": "high"}),
                    charity(2, [("2023-12", 6_000, None)], match={"method": "llm", "evidence": "x", "confidence": "medium"}),
-                   charity(1056624, [("2023-08", 307_000, 300_000)], review="independent school's society")]
+                   charity(1056624, [("2024-08", 307_000, 300_000)], review="independent school's society")]
         # Act
         pta = series.school_series(rows, records)["pta"]
         # Assert
+        self.assertEqual(list(pta), ["2023-24"])
         self.assertEqual(pta["2023-24"], {"income": 10_000, "spend": 3_000, "income_pp": 50, "spend_pp": 15,
                                           "charity_number": 2, "confidence": "medium"})
 
     def test_year_without_pupils_leaves_per_pupil_out_and_returns_are_never_relabelled(self):
-        # Arrange: returns from long before the finance years, and a missing match block.
+        # Arrange: August 2005 belongs to 2004-05, long before the finance years; the match block is missing.
         rows = [row("2023-24", pupils=200)]
         old = charity(9, [("2005-08", 2_000, 1_000), ("2024-03", 5_000, 4_000)])
         # Act
         pta = series.school_series(rows, [old])["pta"]
         # Assert
-        self.assertEqual(list(pta), ["2005-06", "2023-24"])
-        self.assertIsNone(pta["2005-06"]["income_pp"])
+        self.assertEqual(list(pta), ["2004-05", "2023-24"])
+        self.assertEqual(pta["2004-05"]["income"], 2_000)
+        self.assertIsNone(pta["2004-05"]["income_pp"])
+        self.assertIsNone(pta["2004-05"]["spend_pp"])
         self.assertEqual(pta["2023-24"]["income_pp"], 25)
 
     def test_returns_in_one_school_year_are_summed_and_a_repeat_counts_once(self):
@@ -340,20 +498,127 @@ class PtaSeriesTest(unittest.TestCase):
         self.assertEqual((pta["2022-23"]["income"], pta["2022-23"]["spend"]), (3_500, 3_000))
         self.assertEqual(pta["2022-23"]["income_pp"], 35)
 
-    def test_converter_uses_its_own_row_else_the_nearest_years_source(self):
+    def test_converter_uses_the_academic_year_for_returns_from_either_source(self):
         # Arrange: council-run to March 2021, an academy from September 2021.
         rows = [row("2020-21", pupils=100), row("2021/22", pupils=120)]
         records = [charity(4, [("2021-03", 1_000, 0), ("2022-08", 2_400, 0)]), charity(6, [("2021-06", 500, 0)])]
         # Act
         pta = series.school_series(rows, records)["pta"]
-        # Assert: 2021-03 is the CFR row's year, 2022-08 the AAR row's year, 2021-06 is nearest the CFR row.
-        self.assertEqual(pta["2020-21"]["income"], 1_000)
-        self.assertEqual(pta["2021-22"]["income"], 2_400 + 500)
+        # Assert: March and June 2021 both fall in 2020-21; August 2022 falls in 2021-22, regardless of source.
+        self.assertEqual(list(pta), ["2020-21", "2021-22"])
+        self.assertEqual(pta["2020-21"]["income"], 1_000 + 500)
+        self.assertEqual(pta["2020-21"]["income_pp"], 15)  # 1,500 / 100
+        self.assertEqual(pta["2021-22"]["income"], 2_400)
+        self.assertEqual(pta["2021-22"]["income_pp"], 20)  # 2,400 / 120
 
     def test_no_charities(self):
         # Arrange / Act / Assert
         self.assertEqual(series.school_series([row("2023-24")])["pta"], {})
         self.assertEqual(series.school_series([row("2023-24")], [])["pta"], {})
+
+
+class PtaChangesTest(unittest.TestCase):
+    def test_adjacent_years_use_unrounded_totals_and_each_years_pupils(self):
+        # Arrange
+        rows = [row("2023-24", pupils=100), row("2024-25", pupils=200)]
+        charities = [charity(1, [("2024-08", 35000, 1), ("2025-08", 39200, 1)])]
+        # Act
+        changes = series.pta_changes(charities, rows, series.pta_pupils(rows))
+        # Assert: total rises, but per pupil falls because the school grew.
+        self.assertEqual(changes["2024-25"], {"year": "2023-24", "value": 4200, "pct": 12,
+                                             "pp": -154, "reason": 0})
+
+    def test_a_gap_is_not_compared_with_an_older_return(self):
+        # Arrange
+        one = [charity(1, [("2025-08", 20000, 1)])]
+        gap = [charity(1, [("2023-08", 10000, 1), ("2025-08", 20000, 1)])]
+        # Act
+        single = series.pta_changes(one, [], {})["2024-25"]
+        missing = series.pta_changes(gap, [], {})["2024-25"]
+        # Assert
+        self.assertEqual((single["value"], single["reason"]), (None, 1))
+        self.assertEqual((missing["pct"], missing["reason"]), (None, 2))
+
+    def test_either_unusual_year_withholds_every_change(self):
+        for index in (0, 1):
+            # Arrange
+            c = charity(1, [("2024-08", 10000, 1), ("2025-08", 20000, 1)])
+            c["history"][index]["unusual"] = True
+            # Act
+            change = series.pta_changes([c], [], {"2023-24": 100, "2024-25": 100})["2024-25"]
+            # Assert
+            self.assertEqual((change["value"], change["pct"], change["pp"], change["reason"]), (None, None, None, 3))
+
+    def test_filing_year_uses_existing_coverage_cutoff_and_explicit_flag(self):
+        # Arrange
+        c = charity(1, [("2024-08", 10000, 1), ("2025-08", 20000, 1)])
+        # Act
+        coverage = series.pta_changes([c], [], {}, latest_complete="2023-24")["2024-25"]
+        c["history"][-1]["still_filing"] = True
+        flagged = series.pta_changes([c], [], {})["2024-25"]
+        # Assert
+        self.assertEqual((coverage["value"], coverage["reason"]), (None, 4))
+        self.assertEqual(flagged, coverage)
+
+    def test_income_flags_withhold_changes_without_changing_the_original_series(self):
+        # Arrange
+        c = charity(1, [("2024-08", 10000, 1), ("2025-08", 20000, 1)])
+        original = series._pta([c], [], {})
+        c["history"][0]["suspect"] = ["income"]
+        # Act
+        change = series.pta_changes([c], [], {})["2024-25"]
+        flagged = series._pta([c], [], {})
+        # Assert
+        self.assertEqual((change["value"], change["reason"]), (None, 3))
+        self.assertEqual(flagged, original)
+
+    def test_shared_charity_is_split_before_comparing(self):
+        # Arrange
+        c = charity(1, [("2024-08", 10000, 1), ("2025-08", 22600, 1)], shared_with=["100002", "100003"])
+        # Act
+        change = series.pta_changes([c], [], {"2023-24": 100, "2024-25": 100})["2024-25"]
+        # Assert
+        self.assertEqual((change["value"], change["pct"], change["pp"]), (4200, 126, 42))
+
+    def test_distinct_returns_are_summed_and_duplicate_return_counted_once(self):
+        # Arrange
+        c = charity(1, [("2024-08", 10000, 1), ("2025-03", 6000, 1), ("2025-08", 8200, 1), ("2025-08", 8200, 1)])
+        # Act
+        change = series.pta_changes([c], [], {})["2024-25"]
+        # Assert
+        self.assertEqual((change["value"], change["pct"]), (4200, 42))
+
+    def test_replacement_or_partly_filed_charities_are_never_compared(self):
+        for current in ([charity(2, [("2025-08", 20000, 1)])],
+                        [charity(1, [("2025-08", 20000, 1)]), charity(2, [("2025-08", 1000, 1)])]):
+            # Arrange
+            charities = [charity(1, [("2024-08", 10000, 1)])] + current
+            # Act
+            change = series.pta_changes(charities, [], {})["2024-25"]
+            # Assert
+            self.assertEqual((change["value"], change["reason"]), (None, 5))
+
+    def test_missing_income_is_not_zero_and_zero_baseline_has_no_percentage(self):
+        for old, new, value, pct, reason in ((None, 100, None, None, 6), (100, None, None, None, 6),
+                                             (0, 100, 100, None, 0), (100, 0, -100, -100, 0), (100, 100, 0, 0, 0)):
+            # Arrange
+            c = charity(1, [("2024-08", old, 1), ("2025-08", new, 1)])
+            # Act
+            change = series.pta_changes([c], [], {})["2024-25"]
+            # Assert
+            self.assertEqual((change["value"], change["pct"], change["reason"]), (value, pct, reason))
+
+    def test_unreliable_pupils_in_either_year_only_withhold_per_pupil_change(self):
+        for index in (0, 1):
+            for flag in ({"suspect": ["pupils"]}, {"federated": "Lead school"}, {"pupils": 4}, {"pupils": None}):
+                # Arrange
+                rows = [row("2023-24"), row("2024-25")]
+                rows[index].update(flag)
+                charities = [charity(1, [("2024-08", 10000, 1), ("2025-08", 20000, 1)])]
+                # Act
+                change = series.pta_changes(charities, rows, series.pta_pupils(rows))["2024-25"]
+                # Assert
+                self.assertEqual((change["value"], change["pct"], change["pp"]), (10000, 100, None))
 
 
 class HelpersTest(unittest.TestCase):
@@ -404,16 +669,17 @@ class WilliamPattenGoldTest(unittest.TestCase):
         self.assertEqual(cells["2024-25"]["v"], 200455)
         self.assertEqual(cells["2025-26"]["v"], self.gold["years"]["2025-26"]["lines"]["I06"]["value"])
 
-    def test_ptfa_returns_land_in_the_schools_april_to_march_years(self):
+    def test_ptfa_returns_land_in_the_academic_year_their_accounts_end_in(self):
         # Arrange: the PTFA's September-August returns from the gold file.
         ptfa = self.gold["ptfa"]
         history = [(y["period"][-10:-3], y["income"], y["expenditure"]) for y in ptfa["years"].values()]
         # Act
         pta = series.school_series(self.rows, [charity(ptfa["charity_number"], history)])["pta"]
-        # Assert: August 2025 sits in April 2025 to March 2026, divided by that year's 432.5 pupils.
-        self.assertEqual(pta["2025-26"]["income"], 48547)
-        self.assertEqual(pta["2025-26"]["income_pp"], round(48547 / 432.5))
-        self.assertEqual(pta["2021-22"]["income"], 12602)
+        # Assert: August 2025 sits in 2024-25, divided by that year's 437.5 pupils.
+        self.assertEqual(set(pta), set(ptfa["years"]))
+        self.assertEqual(pta["2024-25"]["income"], 48547)
+        self.assertEqual(pta["2024-25"]["income_pp"], round(48547 / 437.5))
+        self.assertEqual(pta["2020-21"]["income"], 12602)
 
     def test_no_flags_fire_for_william_patten(self):
         # Arrange / Act

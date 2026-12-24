@@ -8,8 +8,29 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
+# This ships whatever checkout it runs in, so an old one would roll the live site back. Stop unless HEAD has everything
+# on origin/main and nothing that gets built or shipped is uncommitted (the same check as deploy/railway/deploy.sh).
+# DEPLOY_ANY_CHECKOUT=1 skips the check, for an emergency or a deliberate rollback.
+if [ "${DEPLOY_ANY_CHECKOUT:-}" != "1" ]; then
+  if ! git -C "$REPO" fetch --quiet origin main; then
+    echo "Deploy aborted: could not fetch origin/main, so this checkout may be out of date. DEPLOY_ANY_CHECKOUT=1 skips this check." >&2
+    exit 1
+  fi
+  if ! git -C "$REPO" merge-base --is-ancestor origin/main HEAD; then
+    echo "Deploy aborted: this checkout is missing $(git -C "$REPO" rev-list --count HEAD..origin/main) commit(s) from origin/main, so it would take the live site back. Update it first. DEPLOY_ANY_CHECKOUT=1 skips this check." >&2
+    exit 1
+  fi
+  CHANGED="$(git -C "$REPO" status --porcelain --untracked-files=normal -- site pipeline deploy)"
+  if [ -n "$CHANGED" ]; then
+    printf 'Deploy aborted: uncommitted changes in site/, pipeline/ or deploy/. Commit them first. DEPLOY_ANY_CHECKOUT=1 skips this check.\n%s\n' "$CHANGED" >&2
+    exit 1
+  fi
+fi
 # finance_history.jsonl comes from pipeline/dfe/finance_history.py (cached DfE workbooks);
 # pta.json from pipeline/money/pta.py. Both are read from pipeline/.cache by default.
+# The live site counts page views with the owner's cookieless loader (no cookies, no recording); a build without
+# this variable has no analytics at all. Set MONEY_ANALYTICS_SCRIPT= (empty) to deploy without it.
+export MONEY_ANALYTICS_SCRIPT="${MONEY_ANALYTICS_SCRIPT-https://hammantlabs.com/a.js}"
 if ! (cd "$REPO" && python3 -m pipeline.money.build_money); then
   echo "Deploy aborted: School Money generation failed." >&2
   exit 1
@@ -61,9 +82,15 @@ if problems:
     sys.exit("Deploy aborted: " + "; ".join(problems))
 print(f"School Money deploy check passed: {schools:,} school pages, sitemap, search index, robots and 404 present.")
 PY_CHECK
+# The postcode district files the search boxes read (at least 2,000, with N16 and E8), every file the shipped scripts
+# fetch, and no macOS '._*' files: deploy/money/check_site.py (tested in tests/test_deploy_money.py).
+python3 "$HERE/check_site.py" "$REPO/site_money"
+# A fingerprint of the pages, for the IndexNow step at the end to tell whether any changed and when they are live.
+python3 "$HERE/fingerprint.py" write "$REPO/site_money"
 # One long-window zstd archive (see the Dockerfile): loose files make an upload Railway refuses as too large.
+# COPYFILE_DISABLE stops macOS tar adding '._*' AppleDouble entries of its own.
 rm -rf "$HERE/site"
-tar cf - -C "$REPO/site_money" . | zstd -q -19 --long=30 -T0 -f -o "$HERE/site.tar.zst"
+COPYFILE_DISABLE=1 tar cf - -C "$REPO/site_money" . | zstd -q -19 --long=30 -T0 -f -o "$HERE/site.tar.zst"
 SIZE=$(wc -c < "$HERE/site.tar.zst")
 if [ "$SIZE" -gt 140000000 ]; then
   echo "Deploy aborted: site archive is $SIZE bytes; Railway refuses uploads much above 140 MB." >&2
@@ -74,11 +101,20 @@ echo "Site archive: $((SIZE / 1048576)) MB."
 # project, and a directory link can change under you.
 cd "$HERE" && railway up --detach --no-gitignore \
   --project 798e2bac-4dc2-4729-93fd-357bd67a7774 --environment production --service school-money "$@"
-# IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia): build_money wrote <key>.txt into site_money/. Once the detached
-# deploy is live (it serves the key file and today's sitemap index), submit every page in the live sitemap.
-# A no-op without INDEXNOW_KEY; a failed submission never fails the deploy.
+# IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia): build_money wrote <key>.txt into site_money/. When a page has changed since
+# the last accepted submission (its fingerprint is kept in the cache folder), wait until the detached deploy is live, then
+# submit every page in the live sitemap. A no-op without INDEXNOW_KEY; a failed submission never fails the deploy, and
+# the next deploy tries again.
 if [ -n "${INDEXNOW_KEY:-}" ]; then
-  python3 "$REPO/pipeline/seo/indexnow.py" submit https://money.schoolsinreach.com/sitemap.xml \
-    --expect-sitemap "$REPO/site_money/sitemap.xml" --wait "${INDEXNOW_WAIT:-1200}" \
-    || echo "IndexNow submission did not complete; the deploy itself is unaffected." >&2
+  PAGES="$REPO/site_money/data/pages.sha256"
+  ANNOUNCED="${MONEY_CACHE:-$REPO/pipeline/.cache/money}/indexnow_announced"
+  if cmp -s "$PAGES" "$ANNOUNCED"; then
+    echo "IndexNow: no page has changed since the last submission; nothing submitted."
+  else
+    { python3 "$HERE/fingerprint.py" wait "$REPO/site_money" --seconds "${INDEXNOW_WAIT:-1200}" \
+      && python3 "$REPO/pipeline/seo/indexnow.py" submit https://money.schoolsinreach.com/sitemap.xml \
+        --expect-sitemap "$REPO/site_money/sitemap.xml" --wait "${INDEXNOW_WAIT:-1200}" \
+      && cp "$PAGES" "$ANNOUNCED"; } \
+      || echo "IndexNow submission did not complete; the deploy itself is unaffected." >&2
+  fi
 fi

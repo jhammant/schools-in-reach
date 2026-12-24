@@ -133,6 +133,18 @@ class WidgetTest(unittest.TestCase):
         self.assertNotRegex(directives.lower(), "x-frame-options|frame-ancestors|access-control-allow-origin")
         self.assertIn('public, max-age=300', directives)
 
+    def test_registry_and_slug_maps_are_revalidated_by_browsers(self):
+        # Arrange
+        nginx = (ROOT / "deploy/railway/nginx.conf.template").read_text()
+        for location in ("= /agents.json", "/embed/slugs/"):
+            with self.subTest(location=location):
+                # Act
+                block = re.search(rf"^  location {re.escape(location)} \{{(.*)\}}$", nginx, re.M)
+                # Assert: a browser must check for a newer copy, and a missing file is still a 404.
+                self.assertIsNotNone(block)
+                self.assertIn('add_header Cache-Control "no-cache";', block.group(1))
+                self.assertRegex(block.group(1), r"try_files \$uri (?:\$uri/ )?=404;")
+
 
 if __name__ == "__main__":
     unittest.main()

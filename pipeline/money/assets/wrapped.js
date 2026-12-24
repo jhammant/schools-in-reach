@@ -3,7 +3,7 @@
    vertical MP4 (WebCodecs + mp4-muxer), a WebM (MediaRecorder) or one PNG per card, and shared.
 
    Pure model exported as globalThis.MoneyWrapped (tested under node); DOM wiring runs only in a browser.
-   Reads: /data/s/<urn>.json, /data/sx/<urn>.json, /data/a/council-<code>.json, /data/a/england.json,
+   Reads: /data/s/<urn>.json (with its 'nearby' block), /data/sx/<urn>.json, /data/a/council-<code>.json, /data/a/england.json,
           /data/wrapped/context.json (IFS lines with page numbers, real_label, base_url; written by wrapped.py).
    Every field of those documents is read in adapt(), so a contract change is one edit there.
    Data reaches the DOM through textContent and setAttribute only. */
@@ -23,17 +23,25 @@
   var CODECS = ["avc1.640028", "avc1.4d0028", "avc1.42e028"];
   var BITRATE = 6e6;
   var BASE_URL = "https://money.schoolsinreach.com";
-  var CHARITY_URL = "https://register-of-charities.charitycommission.gov.uk/charity-search/-/charity-details/";
+  // A charity's page on the register (contract C9). The number sits mid-URL, so links are only built by charityUrl().
+  var CHARITY_PAGE = ["https://register-of-charities.charitycommission.gov.uk/charity-search?p_p_id=uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet" +
+    "&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_regId=",
+    "&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_subId=0"];
+  var REGISTER_HOME = "https://register-of-charities.charitycommission.gov.uk/";
+  // The council's whole cumulative DSG balance, all four blocks together (contract C8), never 'high needs' alone.
+  var DSG_NAME = "Dedicated Schools Grant balance (all four blocks)";
   var FBIT_URL = "https://financial-benchmarking-and-insights-tool.education.gov.uk/school/";
   var STATUS = {
     in_deficit: { label: "In deficit", icon: "▼", colour: "critical" },
     heading_for_deficit: { label: "Heading for deficit", icon: "↘", colour: "serious" },
     tight: { label: "Tight", icon: "●", colour: "warning" },
     healthy: { label: "Healthy", icon: "✓", colour: "good" },
-    large_reserves: { label: "Large reserves", icon: "▲", colour: "plenty" }
+    large_reserves: { label: "Large reserves", icon: "▲", colour: "plenty" },
+    // An academy whose trust pools reserves, so its own is £0 (contract C4): neutral grey, never 'Tight' or a deficit.
+    reserve_held_by_trust: { label: "Reserve held by the trust", icon: "◇", colour: "held", fallback: "#6b7280" }
   };
   var PALETTE_KEYS = ["paper", "card", "card-2", "line", "line-strong", "ink", "ink-2", "ink-3", "accent", "accent-ink",
-    "accent-soft", "critical", "serious", "warning", "good", "plenty", "c1", "c2", "grid", "band"];
+    "accent-soft", "critical", "serious", "warning", "good", "plenty", "held", "c1", "c2", "grid", "band"];
   // Used only when context.json can't be read: plain wording with no page references.
   var FALLBACK_CTX = {
     staff: { line: { text: "Most of a school's money goes on staff.", page: null } },
@@ -163,14 +171,67 @@
       });
     } else if (flags && typeof flags === "object") {
       Object.keys(flags).forEach(function (y) {
+        var list = Array.isArray(flags[y]) ? flags[y] : flags[y] == null || flags[y] === false ? [] : [flags[y]];
+        if (!list.length) return;  // {year: []} marks nothing
         add(y);
-        (Array.isArray(flags[y]) ? flags[y] : [flags[y]]).forEach(function (x) { var n = noteOf(x); if (n) out[y].push(n); });
+        list.forEach(function (x) { var n = noteOf(x); if (n) out[y].push(n); });
       });
     }
     return out;
   }
+  function charityUrl(n) {
+    var d = /^\s*(\d+)/.exec(String(n == null ? "" : n));
+    return d ? CHARITY_PAGE[0] + d[1] + CHARITY_PAGE[1] : REGISTER_HOME;
+  }
+  // phrasing.ratio_words (contract C1): a / b in words that sit before a noun phrase ("about double Hackney's typical PTA"),
+  // or null when either value is missing, not a number, zero or negative. data/phrasing_cases.json is the shared table.
+  function ratioWords(a, b) {
+    if (typeof a !== "number" || typeof b !== "number" || !isFinite(a) || !isFinite(b) || a <= 0 || b <= 0) return null;
+    var r = a / b;
+    if (r >= 2.75) return "about " + Math.max(3, Math.round(r)) + " times";
+    if (r >= 2.25) return "about two and a half times";
+    if (r >= 1.75) return "about double";
+    if (r >= 1.42) return "about half as much again as";
+    if (r >= 1.29) return "about a third more than";
+    if (r > 1.15) return "about a quarter more than";
+    if (r > 1.05) return "a little more than";
+    if (r >= 0.95) return "about the same as";
+    if (r >= 0.85) return "a little less than";
+    if (r >= 0.71) return "about three-quarters of";
+    if (r >= 0.58) return "about two-thirds of";
+    if (r >= 0.42) return "about half";
+    if (r >= 0.29) return "about a third of";
+    if (r >= 0.21) return "about a quarter of";
+    return "under a quarter of";
+  }
+  // A PTA return sits in the school year (September to August) its accounts end in (series.pta_year), said as
+  // "year to Aug 2025" for 2024-25.
+  function ptaYearWords(y) {
+    var d = /^(\d{4})-\d{2}$/.exec(String(y || ""));
+    return d ? "year to Aug " + (Number(d[1]) + 1) : String(y || "");
+  }
+  function capital(t) { t = String(t || ""); return t.charAt(0).toUpperCase() + t.slice(1); }
   function fill(text, vars) {
     return String(text || "").replace(/\{(\w+)\}/g, function (m, k) { return vars[k] != null ? vars[k] : m; });
+  }
+  var YEAR_RE = /^\d{4}-\d{2}$/;
+  function yearLabel(v) { return typeof v === "string" && YEAR_RE.test(v) ? v : null; }
+  function ordinal(n) {
+    var t = n % 100;
+    return n + (t >= 11 && t <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"));
+  }
+  function fmtShare(v) { return fmtPupils(v) + "%"; }
+  // "St Mary's Church of England Primary School" -> "St Mary's": the phase and type words at the end of a name go,
+  // so a bar label fits; a name that would be left empty (or just "The") is kept whole.
+  var NAME_TAIL = ["school", "schools", "academy", "primary", "infant", "infants", "junior", "juniors", "nursery", "secondary", "first", "middle",
+    "community", "foundation", "church", "of", "england", "c", "e", "ce", "cofe", "catholic", "roman", "rc", "voluntary", "aided", "controlled",
+    "va", "vc", "and", "&", "sixth", "form"];
+  function shortName(name) {
+    var full = titleCase(String(name || "").trim()), words = full.replace(/\s*\([^)]*\)\s*$/, "").split(/\s+/);
+    while (words.length && NAME_TAIL.indexOf(words[words.length - 1].toLowerCase().replace(/[^a-z&]/g, "")) !== -1) words.pop();
+    var out = words.join(" ");
+    if (!out || /^(the|st\.?|saint)$/i.test(out)) out = full;
+    return out.length > 32 ? out.slice(0, 30).replace(/\s+\S*$/, "") + "…" : out;
   }
 
   // ======================================================================
@@ -201,18 +262,29 @@
       var bands = obj(first(row, ["pta_pp_by_band", "pta_band_medians", "fsm_band_pta_pp"]));
       if (firstNum(row, ["pta_pp_median", "pta_median_pp"]) != null || Object.keys(bands).length) { ptaYear = years[k]; P = row; ptaBands = bands; break; }
     }
+    // Each year's PTA median on its own, so a PTFA is set beside the same school year and never another.
+    var ptaByYear = {};
+    years.forEach(function (y) {
+      var row = obj(first(byYear[y], ["all", "All"])), v = firstNum(row, ["pta_pp_median", "pta_median_pp"]);
+      if (v != null) ptaByYear[y] = { pp: v, schools: num(row.pta_schools) };
+    });
     if (!Object.keys(ptaBands).length) ptaBands = obj(first(pta, ["bands", "by_band"]));
     if (!ptaYear && Object.keys(ptaBands).length) ptaYear = pta.year || year;
     var dsgYears = Object.keys(obj(a.dsg)).sort(), dsg = null;
     for (var j = dsgYears.length - 1; j >= 0; j--) {
       var d = obj(a.dsg[dsgYears[j]]);
-      if (num(d.balance) != null || num(d.per_pupil) != null) { dsg = { year: dsgYears[j], balance: num(d.balance), pp: num(d.per_pupil) }; break; }
+      if (num(d.balance) != null || num(d.per_pupil) != null) {
+        dsg = { year: dsgYears[j], balance: num(d.balance), pp: num(d.per_pupil), provisional: d.provisional === true || d.status === "provisional" };
+        break;
+      }
     }
     return {
       id: a.id || null, name: a.name || null, path: a.path || null, year: year,
       schools: num(S.schools), inDeficit: num(S.in_deficit), inDeficitPct: num(S.in_deficit_pct),
       ptaYear: ptaYear, ptaPP: firstNum(P, ["pta_pp_median", "pta_median_pp"]), ptaSchools: num(P.pta_schools), ptaSchoolsOf: num(P.schools),
-      ptaBands: ptaBands,
+      ptaBands: ptaBands, ptaByYear: ptaByYear,
+      spendPP: num(S.spend_pp_median), incomePP: num(S.income_pp_median), govPP: firstNum(S, ["gov_pp_median", "grant_pp_median"]),
+      reservePP: num(S.reserve_median_pp),
       ptaRanking: arr(first(pta, ["ranking", "schools", "rank"])),
       dsg: dsg
     };
@@ -245,11 +317,22 @@
       };
     });
     if (!Object.keys(rows).length) {
+      // As series._pta counts it: a return listed twice counts once, and distinct returns in one school year are added.
+      var returns = {};
       arr(main.history).forEach(function (h) {
         h = obj(h);
-        var y = yearOfPeriodEnd(h.period_end);
-        if (!y || num(h.income) == null) return;
-        rows[y] = { y: y, income: num(h.income), spend: num(h.expenditure), periodEnd: h.period_end, volunteers: num(h.volunteers), incomeLines: {}, spendLines: {} };
+        if (yearOfPeriodEnd(h.period_end) && num(h.income) != null) returns[String(h.period_end)] = h;
+      });
+      Object.keys(returns).sort().forEach(function (end) {
+        var h = returns[end], y = yearOfPeriodEnd(end), r = rows[y], spend = num(h.expenditure);
+        if (!r) {
+          rows[y] = { y: y, income: num(h.income), spend: spend, periodEnd: end, volunteers: num(h.volunteers), incomeLines: {}, spendLines: {} };
+          return;
+        }
+        r.income += num(h.income);
+        if (spend != null) r.spend = (r.spend || 0) + spend;
+        r.periodEnd = end;
+        if (num(h.volunteers) != null) r.volunteers = num(h.volunteers);
       });
     }
     var breakdown = obj(main.breakdown);
@@ -259,8 +342,14 @@
       if (!Object.keys(rows[y].spendLines || {}).length) rows[y].spendLines = obj(b.expenditure_lines);
       if (!Object.keys(rows[y].incomeLines || {}).length) rows[y].incomeLines = obj(b.income_lines);
     });
+    // A year marked unusual, or a federation lead's combined return (the whole federation's pupils against one
+    // school's parents' association), gives no per-pupil figure (series.federation_years).
+    var fedYears = {};
+    arr(obj(obj(sx).flags).federation_years).forEach(function (y) { fedYears[y] = true; });
     var list = Object.keys(rows).sort().map(function (y) {
-      var r = rows[y], yr = years.filter(function (x) { return x.y === y; })[0], pupils = yr && yr.pupils;
+      var r = rows[y], yr = years.filter(function (x) { return x.y === y; })[0];
+      var pupils = yr && !yr.suspect && !fedYears[y] ? yr.pupils : null;
+      if (fedYears[y] || (yr && yr.suspect)) { r.givenPP = null; r.givenSpendPP = null; }
       r.pupils = pupils || null;
       r.pp = r.givenPP != null ? Math.round(r.givenPP) : perPupil(r.income, pupils);
       r.spendPP = r.givenSpendPP != null ? Math.round(r.givenSpendPP) : perPupil(r.spend, pupils);
@@ -274,11 +363,49 @@
     var withVolunteers = list.filter(function (r) { return r.volunteers != null; });
     var lastV = withVolunteers[withVolunteers.length - 1];
     var number = main.charity_number || (list.length && list[list.length - 1].number) || null;
+    var match = obj(main.match), latestRow = list.length ? list[list.length - 1] : {};
     return {
       name: titleCase(main.name || "") || "The parents' association", number: number ? String(number) : null,
+      url: number ? charityUrl(number) : null,
+      // A match an LLM made, or one marked medium, is 'matched with lower confidence', never stated as certain.
+      lower: match.method === "llm" || match.confidence === "medium" || latestRow.confidence === "medium",
       status: main.status || null, years: list, latest: list.length ? list[list.length - 1] : null,
       lines: withLines.length ? withLines[withLines.length - 1] : null,
       volunteers: lastV ? { n: lastV.volunteers, y: lastV.y } : (num(main.volunteers) != null ? { n: num(main.volunteers), y: null } : null)
+    };
+  }
+
+  // One ROW of the 'nearby' contract. Unknown or malformed values become null, never 0; a listed school needs a name.
+  function nearbyRow(r, isSelf) {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+    var name = typeof r.name === "string" ? r.name.trim() : "";
+    if (!name && !isSelf) return null;
+    function pos(v) { v = num(v); return v != null && v > 0 ? v : null; }
+    function share(v) { v = num(v); return v != null && v >= 0 && v <= 100 ? v : null; }
+    var ptaYear = yearLabel(r.pta_year), pta = num(r.pta_pp), hasPta = ptaYear != null && pta != null && pta >= 0;
+    return {
+      urn: r.urn != null && r.urn !== "" ? String(r.urn) : null, name: name ? titleCase(name) : null, short: name ? shortName(name) : null,
+      academy: r.academy === true, status: STATUS[r.status] ? r.status : null, mi: num(r.mi) != null && num(r.mi) >= 0 ? num(r.mi) : null,
+      pupils: pos(r.pupils), spend_pp: pos(r.spend_pp), income_pp: pos(r.income_pp), gov_pp: pos(r.gov_pp), reserve_pp: num(r.reserve_pp),
+      staff_pct: share(r.staff_pct), fsm_pct: share(r.fsm_pct),
+      pta_pp: hasPta ? pta : null, pta_year: hasPta ? ptaYear : null, ptaLower: hasPta && r.pta_confidence === "medium"
+    };
+  }
+
+  // s.nearby: up to 8 nearest schools of the same phase, nearest first, compared in one year. Absent, malformed or
+  // with no usable school, there is no nearby data.
+  function nearbyView(nb, urn) {
+    if (!nb || typeof nb !== "object" || Array.isArray(nb)) return null;
+    var schools = arr(nb.schools).map(function (r) { return nearbyRow(r, false); })
+      .filter(function (r) { return r && r.urn !== String(urn); });
+    if (!schools.length) return null;
+    var medians = {}, rank = obj(obj(nb.rank).spend_pp), rk = num(rank.rank), of = num(rank.of), radius = num(nb.radius_mi);
+    Object.keys(obj(nb.medians)).forEach(function (k) { var v = num(nb.medians[k]); if (v != null) medians[k] = v; });
+    var whole = rk != null && of != null && rk === Math.floor(rk) && of === Math.floor(of);
+    return {
+      year: yearLabel(nb.year), phase: typeof nb.phase === "string" && nb.phase.trim() ? nb.phase.trim() : null,
+      radius: radius != null && radius > 0 ? radius : null, self: nearbyRow(nb.self, true) || nearbyRow({}, true),
+      schools: schools, medians: medians, spendRank: whole && rk >= 1 && of >= 3 && rk <= of ? { rank: rk, of: of } : null
     };
   }
 
@@ -289,7 +416,13 @@
       if (y && !seen[y]) { seen[y] = true; labels.push(String(y)); }
     });
     labels.sort();
-    var suspect = suspectYears(sx.flags), tags = obj(s.tags);
+    // series.py writes flags as {falling_rolls, pass_through, high_send, suspect: {year: [keys]}, ...}: only suspect marks
+    // years. Older documents carry the marked years alone (a list, or an object keyed by year).
+    var rawFlags = sx.flags;
+    if (rawFlags && typeof rawFlags === "object" && !Array.isArray(rawFlags) && "suspect" in rawFlags) rawFlags = rawFlags.suspect;
+    var suspect = suspectYears(rawFlags), tags = obj(s.tags);
+    var basis = sx.reserve_basis === "own" || sx.reserve_basis === "incl_trust_share" ? sx.reserve_basis
+      : (s.reserve_basis === "own" || s.reserve_basis === "incl_trust_share" ? s.reserve_basis : null);
     var academy = !!(s.academy || tags.governance === "academy" || tags.governance === "free school");
     var source = sourceLabel(sx.source || s.source, academy);
     var years = labels.map(function (y) {
@@ -303,7 +436,8 @@
           if (found) { cell = obj(found); break; }
         }
         var v = num(cell.v);
-        if (v == null) v = num(row[METRICS[k][1]]);
+        // With reserve_basis, a year /data/sx leaves out has no reserve on that basis: /data/s never fills it in.
+        if (v == null && !(k === "reserve" && basis && Object.keys(m).length)) v = num(row[METRICS[k][1]]);
         out[k] = v;
         if (num(cell.rpp) != null || num(cell.r) != null) out.real[k] = { r: num(cell.r), rpp: num(cell.rpp) };
       });
@@ -319,14 +453,17 @@
     var base = String(ctx.base_url || BASE_URL).replace(/\/$/, "");
     // s.similar (and s.pp) describe s.year, so the school's side is that year's row or nothing.
     // A marked year has no trustworthy figure to compare, so the comparison is left out.
-    var compare = [], cmpYear = s.year || (latest && latest.y) || null;
+    // School Money's similar schools (contract C2): similar_meta states the one year and how many schools had a return.
+    var sm = obj(s.similar_meta);
+    var similarMeta = yearLabel(sm.year) ? { year: sm.year, peers: num(sm.peers), method: typeof sm.method === "string" ? sm.method : null } : null;
+    var compare = [], cmpYear = (similarMeta && similarMeta.year) || s.year || (latest && latest.y) || null;
     var cmpRow = years.filter(function (r) { return r.y === cmpYear; })[0] || null;
     if (cmpYear && !suspect[cmpYear] && !(cmpRow && cmpRow.suspect)) {
       [["spend", ["total_expenditure", "spend", "expenditure"], "Spending"], ["grant", ["grant_funding", "grant", "gov"], "Government funding"],
         ["income", ["total_income", "income"], "Income"]].forEach(function (p) {
         var theirs = firstNum(s.similar, p[1]);
         var mineV = cmpRow ? cmpRow[p[0]] : null, mine = cmpRow ? perPupil(mineV, cmpRow.pupils) : null;
-        if (mine == null) mine = firstNum(s.pp, p[1]);
+        if (mine == null && cmpYear === s.year) mine = firstNum(s.pp, p[1]);
         if (mine != null && theirs != null) compare.push({ key: p[0], metric: p[1][0], label: p[2], mine: mine, v: mineV, theirs: Math.round(theirs), year: cmpYear });
       });
     }
@@ -337,15 +474,18 @@
       urn: String(s.urn || ""), name: s.name || "This school", path: path,
       url: base + path, wrappedUrl: base + path + "video/",
       council: { code: councilInfo.code != null ? String(councilInfo.code) : null, name: councilInfo.name || (area && area.name) || null, path: councilInfo.path || (area && area.path) || null },
-      status: STATUS[st] ? { key: st, label: s.label || STATUS[st].label, icon: STATUS[st].icon, colour: STATUS[st].colour, reason: s.reason || null, year: s.year || null } : null,
+      status: STATUS[st] ? { key: st, label: s.label || STATUS[st].label, icon: STATUS[st].icon, colour: STATUS[st].colour, fallback: STATUS[st].fallback || null,
+        reason: s.reason || null, year: s.year || null } : null,
       academy: academy, trust: s.trust || null, governance: tags.governance || (academy ? "academy" : "council-run"),
       phase: s.phase || tags.phase || null, band: num(s.band), streak: num(s.streak),
       source: source, years: years, latest: latest, suspect: suspect,
-      compare: compare, similarYear: s.year || null,
+      compare: compare, similarYear: cmpYear, similarMeta: similarMeta,
+      // The reserve basis /data/sx revenue_reserve is on in every year (contract C3); null keeps the older wording.
+      reserveBasis: basis,
       pta: ptaView(s, sx, years),
       ptaRank: { council: councilRank && num(councilRank.rank) != null ? { rank: num(councilRank.rank), of: num(councilRank.of) } : null,
         band: bandRank && num(bandRank.rank) != null ? { rank: num(bandRank.rank), of: num(bandRank.of), band: num(bandRank.band) || num(s.band) } : null },
-      area: area, england: areaView(england),
+      area: area, england: areaView(england), nearby: nearbyView(s.nearby, s.urn),
       ctx: ctx, realLabel: ctx.real_label || null, error: null
     };
   }
@@ -358,7 +498,9 @@
   function finish(c, kicker) {
     var seen = {}, src = [];
     c.figures.forEach(function (f) {
-      var s = (f.year ? f.year + ", " : "") + f.source;
+      // A PTA figure's school year is said as "year to Aug 2025", as on the cards.
+      var when = f.year && /Charity Commission/.test(f.source || "") && yearLabel(f.year) ? ptaYearWords(f.year) : f.year;
+      var s = (when ? when + ", " : "") + f.source;
       if (f.source && !seen[s]) { seen[s] = true; src.push(s); }
     });
     c.kicker = kicker;
@@ -459,12 +601,22 @@
 
   function fundingCard(d) {
     var L = d.latest, useGrant = L && L.grant != null;
-    var c = newCard("funding", "stat", useGrant ? "Government funding per pupil" : "Income per pupil");
+    var c = newCard("funding", "stat", useGrant ? "Funding and spending per pupil" : "Income and spending per pupil");
     var v = L ? (useGrant ? L.grant : L.income) : null, pp = L ? perPupil(v, L.pupils) : null;
     if (v == null || pp == null) return noHeadline(c, d, ["grant", "income"], "Figures for this year aren't published yet.");
-    c.big = { v: pp, text: fmtExact(pp), fmt: "exact", unit: "per pupil" };
-    c.lines.push((useGrant ? "Government funding" : "Income") + " per pupil in " + L.y + ".");
-    c.lines.push(fmtMoney(v) + " in total for " + fmtPupils(L.pupils) + " pupils.");
+    c.big = { v: pp, text: fmtExact(pp), fmt: "exact", unit: (useGrant ? "government funding" : "income") + " per pupil" };
+    c.lines.push((useGrant ? "Government funding" : "Income") + " per pupil in " + L.y + ": " + fmtMoney(v) + " in total for " + fmtPupils(L.pupils) + " pupils.");
+    var spp = L.spend != null ? perPupil(L.spend, L.pupils) : null, ipp = L.income != null ? perPupil(L.income, L.pupils) : null;
+    if (spp != null && ipp != null) {
+      // Red or green against ALL income, not government funding alone: lettings, catering and donations count too.
+      var gap = spp - ipp, over = gap > 0;
+      c.verdict = { tone: over ? "bad" : "good", text: "Spent " + fmtExact(spp) + " per pupil",
+        sub: over ? "▼ " + fmtExact(gap) + " per pupil more than came in (" + fmtExact(ipp) + ")"
+                  : "✓ " + (gap === 0 ? "the same as" : fmtExact(-gap) + " per pupil less than") + " came in (" + fmtExact(ipp) + ")" };
+      c.lines.push("Spending was " + fmtExact(spp) + " per pupil, " + (over ? fmtExact(gap) + " more than" : (gap === 0 ? "the same as" : fmtExact(-gap) + " less than")) +
+        " the " + fmtExact(ipp) + " per pupil that came in from all sources.");
+      c.figures.push(fig("total_expenditure", "Spending", L.spend, spp, L.y, d.source));
+    }
     c.figures.push(fig(useGrant ? "grant_funding" : "total_income", useGrant ? "Government funding" : "Income", v, pp, L.y, d.source));
     if (useGrant && L.income) {
       c.lines.push("Government grants were " + pct(L.grant / L.income) + " of all income (" + fmtMoney(L.income) + ").");
@@ -503,8 +655,16 @@
     return c;
   }
 
+  // One calm, accurate line for younger viewers beside any deficit.
+  function keepsRunning(who) {
+    return "Schools in deficit keep running: " + who + " agrees a plan to bring the budget back into balance.";
+  }
+  function overseer(d) { return d.academy ? (d.trust || "the trust") : "the council"; }
+  function isHeld(d) { return !!(d.status && d.status.key === "reserve_held_by_trust"); }
+
   function reserveCard(d) {
     var c = newCard("reserve", "chart", "The reserve story"), L = d.latest;
+    var held = isHeld(d), incl = d.reserveBasis === "incl_trust_share", basis = incl ? ", including its share of the trust's reserve" : "";
     var pts = d.years.filter(function (r) { return r.reserve != null; });
     if (!pts.length) {
       c.big = { v: null, text: "Not published", fmt: "text" };
@@ -514,10 +674,10 @@
     var pressed = false;
     if (L && L.reserve != null) {
       var pp = perPupil(L.reserve, L.pupils);
-      c.big = { v: L.reserve, text: fmtMoney(L.reserve), fmt: "money", unit: "reserve" };
+      c.big = { v: L.reserve, text: fmtMoney(L.reserve), fmt: "money", unit: incl ? "reserve, including its share of the trust's" : "reserve" };
       c.status = d.status;
-      c.lines.push("Reserve at the end of " + L.y + ": " + fmtExact(L.reserve) + (pp != null ? ", or " + fmtExact(pp) + " per pupil" : "") + ".");
-      c.figures.push(fig("revenue_reserve", "Reserve", L.reserve, pp, L.y, d.source));
+      c.lines.push("Reserve at the end of " + L.y + basis + ": " + fmtExact(L.reserve) + (pp != null ? ", or " + fmtExact(pp) + " per pupil" : "") + ".");
+      c.figures.push(fig("revenue_reserve", incl ? "Reserve, including its share of the trust's reserve" : "Reserve", L.reserve, pp, L.y, d.source));
       var clean = pts.filter(function (r) { return !r.suspect && r !== L; });
       var peak = clean.reduce(function (b, r) { return !b || r.reserve > b.reserve ? r : b; }, null);
       if (peak && peak.reserve !== L.reserve) {
@@ -525,16 +685,21 @@
         c.lines.push("It was " + fmtExact(peak.reserve) + (ppk != null ? " (" + fmtExact(ppk) + " per pupil)" : "") + " in " + peak.y + ".");
         c.figures.push(fig("revenue_reserve", "Reserve", peak.reserve, ppk, peak.y, d.source));
       }
-      pressed = L.reserve < 0 || (d.status && (d.status.key === "in_deficit" || d.status.key === "heading_for_deficit"));
+      pressed = !held && (L.reserve < 0 || (d.status && (d.status.key === "in_deficit" || d.status.key === "heading_for_deficit")));
+      var inDeficit = !held && (L.reserve < 0 || (d.status && d.status.key === "in_deficit"));
     } else {
       // Published reserves with no year usable as a headline: the chart still shows them, marked.
       var span = pts[0].y === pts[pts.length - 1].y ? pts[0].y : pts[0].y + " to " + pts[pts.length - 1].y;
       c.big = { v: null, text: span, fmt: "text", unit: "reserve figures" };
       c.lines.push(L ? "The reserve for " + L.y + " isn't published yet, so the chart shows the years that are." : "The chart shows the reserve at the end of each year.");
     }
-    if (pressed) {
+    if (held) {
+      c.lines.push((d.trust || "The trust") + " keeps the reserves of all its academies together, so this school's own accounts show none. " +
+        "That is how the trust manages its money, not a shortfall.");
+    } else if (pressed) {
       c.lines = c.lines.concat(whyLines(d));
       c.lines.push(helpOf(d).text || d.ctx.help_fallback || FALLBACK_CTX.help_fallback);
+      if (inDeficit) c.lines.push(keepsRunning(overseer(d)));
     } else {
       c.lines.push("A reserve is the savings a school carries from year to year, for surprises and plans.");
     }
@@ -547,20 +712,94 @@
   function compareCard(d) {
     if (!d.compare.length) return null;
     var c = newCard("similar", "compare", "Compared with similar schools"), main = d.compare[0];
-    function word(a, b) {
-      var r = a / b - 1;
-      if (Math.abs(r) < 0.03) return "about the same as";
-      return (Math.abs(r) < 0.1 ? "a little " : "") + (r > 0 ? "more than" : "less than");
-    }
+    var meta = d.similarMeta, peers = meta && meta.peers > 0 ? meta.peers : null;
+    // School Money's own comparison (contract C2): never the DfE's.
+    var who = "School Money's similar schools" + (peers ? " (" + peers + " schools, " + meta.year + ")" : "");
     c.big = { v: main.mine, text: fmtExact(main.mine), fmt: "exact", unit: main.label.toLowerCase() + " per pupil" };
+    c.bars = [];
     d.compare.forEach(function (p) {
-      c.lines.push(p.label + ": " + fmtExact(p.mine) + " per pupil, " + word(p.mine, p.theirs) + " the middle of similar schools (" + fmtExact(p.theirs) + ").");
+      c.bars.push({ label: p.label + ": this school", v: p.mine, text: fmtExact(p.mine), mine: true });
+      c.bars.push({ label: p.label + ": similar schools", v: p.theirs, text: fmtExact(p.theirs) });
+    });
+    c.bars = c.bars.slice(0, 4);
+    c.barsNote = peers ? who + ": the closest in phase, size and free school meals." : "Per pupil in " + main.year + ". " + who + ": the closest in phase, size and free school meals.";
+    d.compare.forEach(function (p) {
+      var w = ratioWords(p.mine, p.theirs);
+      c.lines.push(p.label + ": " + fmtExact(p.mine) + " per pupil, " + (w ? w + " the middle of similar schools (" + fmtExact(p.theirs) + ")" : "against a middle value of " + fmtExact(p.theirs) + " for similar schools") + ".");
       c.figures.push(fig(p.metric, p.label, p.v, p.mine, p.year, d.source));
-      c.figures.push(fig("similar_" + p.key, "Similar schools' middle value", null, p.theirs, p.year, "DfE similar-schools comparison"));
+      c.figures.push(fig("similar_" + p.key, "Similar schools' middle value", null, p.theirs, p.year, "School Money's similar schools"));
     });
     c.lines.push("Spending more can mean extra support or higher costs; spending less can mean leaner running. Both are worth asking about.");
     var nat = schoolLine(d, d.phase === "secondary" ? "per_pupil_secondary" : (d.phase === "primary" ? "per_pupil_primary" : ""));
     if (nat) c.lines.push(nat);
+    return c;
+  }
+
+  // "nearby primary schools"; an "Other" phase (or none) is just "nearby schools".
+  function nearbyGroup(N) {
+    return "nearby " + (N.phase && N.phase.toLowerCase() !== "other" ? N.phase.toLowerCase() + " " : "") + "schools";
+  }
+  // Bar labels: short names, with the distance added where two shown schools would share one.
+  function barLabels(rows) {
+    return rows.map(function (r) {
+      var twin = rows.some(function (o) { return o !== r && o.short === r.short; });
+      return twin && r.mi != null ? r.short + ", " + r.mi + " mi" : r.short;
+    });
+  }
+  // Nearby schools serve different intakes, so free school meal eligibility goes beside any comparison with them.
+  function fsmLine(me, rows, where) {
+    var vals = rows.map(function (r) { return r.fsm_pct; }).filter(function (v) { return v != null; });
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+    var range = vals.length ? (lo === hi ? fmtShare(lo) : fmtShare(lo) + " to " + fmtShare(hi)) : null;
+    var lead = "Nearby schools serve different intakes: ";
+    if (me && me.fsm_pct != null && range) return lead + fmtShare(me.fsm_pct) + " of pupils here are eligible for free school meals, against " + range + " " + where + ".";
+    if (range) return lead + range + " of pupils " + where + " are eligible for free school meals.";
+    if (me && me.fsm_pct != null) return lead + fmtShare(me.fsm_pct) + " of pupils here are eligible for free school meals.";
+    return "Nearby schools serve different intakes, such as how many pupils are eligible for free school meals, so compare with care.";
+  }
+  function mixedYearsLine(rows) {
+    var academies = rows.filter(function (r) { return r.academy; }).length;
+    return academies && academies < rows.length ?
+      "Council-run years run April-March and academy years September-August." : null;
+  }
+
+  // The school's spending per pupil beside its nearest neighbours of the same phase, in the contract's one year.
+  function nearbyCard(d) {
+    var N = d.nearby;
+    if (!N || !N.year) return null;
+    var me = N.self, R = N.spendRank, group = nearbyGroup(N), mine = me.spend_pp;
+    var shown = N.schools.filter(function (r) { return r.spend_pp != null; }).slice(0, 4);
+    var hasBars = mine != null && shown.length > 0;
+    if (!R && !hasBars) return null;
+    var c = newCard("nearby", "compare", "Schools nearby"), selfAcademy = me.academy || d.academy;
+    var source = function (academy) { return academy ? "DfE AAR return" : "DfE CFR return"; };
+    if (R) c.big = { v: null, text: ordinal(R.rank) + " of " + R.of, fmt: "text", unit: "for spending per pupil among " + group };
+    if (hasBars) {
+      var labels = barLabels(shown);
+      c.bars = [{ label: "This school", v: mine, text: fmtExact(mine), mine: true }].concat(shown.map(function (r, i) {
+        return { label: labels[i], v: r.spend_pp, text: fmtExact(r.spend_pp) };
+      }));
+      c.barsNote = "Spending per pupil, " + N.year + ": this school and the " + (shown.length > 1 ? shown.length + " nearest" : "nearest") + " with figures.";
+      c.figures.push(fig("nearby_spend_pp", "Spending per pupil: this school", null, mine, N.year, source(selfAcademy)));
+      shown.forEach(function (r) { c.figures.push(fig("nearby_spend_pp", "Spending per pupil: " + r.name, null, r.spend_pp, N.year, source(r.academy))); });
+    }
+    // 1 = the highest spending: a fact about money, not a verdict.
+    var place = R ? (R.rank === 1 ? "the highest" : (R.rank === R.of ? "the lowest" : "the " + ordinal(R.rank) + " highest")) + " of " + R.of + " " + group + " with figures" : null;
+    var within = " (this one included" + (N.radius != null ? ", all within " + (N.radius === 1 ? "1 mile" : N.radius + " miles") : "") + ")";
+    var first = mine != null ? "In " + N.year + " this school spent " + fmtExact(mine) + " per pupil" + (place ? ", " + place : "") + within + "." :
+      "In " + N.year + " this school's spending per pupil was " + place + within + ".";
+    var med = N.medians.spend_pp, mixed = mixedYearsLine([{ academy: selfAcademy }].concat(N.schools));
+    if (med != null) {
+      var nw = mine != null ? ratioWords(mine, med) : null;
+      first += nw ? " That is " + nw + " the middle value, " + fmtExact(med) + "." : " The middle value was " + fmtExact(med) + ".";
+      c.figures.push(fig("nearby_spend_pp_median", "Nearby schools' middle value", null, Math.round(med), N.year, mixed ? "DfE CFR and AAR returns" : source(selfAcademy)));
+    }
+    c.lines.push(first);
+    c.lines.push(hasBars ? fsmLine(me, shown, "at the other schools shown") : fsmLine(me, N.schools, "at the other nearby schools"));
+    if (mixed) c.lines.push(mixed);
+    var own = d.latest && d.latest.y;
+    if (own && own !== N.year) c.lines.push("These are " + N.year + " figures, the year most of these schools have published; this school's latest is " + own + ".");
+    c.lines.push("Spending isn't a score: it can reflect pupils' needs, buildings or school size.");
     return c;
   }
 
@@ -572,19 +811,35 @@
       c.lines.push("The council's figures aren't published yet.");
       return c;
     }
+    var E = d.england;
     if (A.inDeficit != null && A.schools != null) {
       c.big = { v: A.inDeficit, text: A.inDeficit + " of " + A.schools, fmt: "text", unit: "schools in deficit" };
+      var eSame = E && E.inDeficitPct != null && A.inDeficitPct != null && E.year === A.year;
       c.lines.push(A.inDeficit + " of " + A.schools + " schools in " + name + (A.inDeficitPct != null ? " (" + Math.round(A.inDeficitPct) + "%)" : "") +
-        " ended " + A.year + " with a deficit (DfE returns).");
+        " ended " + A.year + " with a deficit" + (eSame ? ", against " + Math.round(E.inDeficitPct) + "% across England" : "") + " (DfE returns).");
+      if (A.inDeficit > 0) c.lines.push(keepsRunning("the council or trust"));
       c.lines.push(schoolLine(d, "costs_outpaced_funding") || whyLines(d)[0]);
     } else {
       c.big = { v: null, text: name, fmt: "text" };
       c.lines.push(name + " has too few schools in this group to show a fair figure.");
     }
+    var row = d.years.filter(function (r) { return r.y === A.year && !r.suspect; })[0];
+    var mineSpend = row && row.spend != null ? perPupil(row.spend, row.pupils) : null;
+    var sw = A.spendPP != null ? ratioWords(mineSpend, A.spendPP) : null;
+    if (sw) c.lines.push("This school spent " + sw + " " + name + "'s middle school per pupil in " + A.year + ".");
     if (A.dsg) {
-      c.lines.push("The council's high needs (Dedicated Schools Grant) balance at the end of " + A.dsg.year + ": " +
-        (A.dsg.balance != null ? fmtMoney(A.dsg.balance) : "not published") + (A.dsg.pp != null ? ", " + fmtExact(A.dsg.pp) + " per pupil" : "") + ".");
-      c.figures.push(fig("dsg_balance", "High needs balance", A.dsg.balance, A.dsg.pp, A.dsg.year, "DfE section 251 outturn"));
+      // Contract C8: the measure's one name, its year, its denominator and 'provisional' where the source says so.
+      c.lines.push("Council's " + DSG_NAME + ", " + A.dsg.year + (A.dsg.provisional ? " (provisional)" : "") + ": " +
+        (A.dsg.balance != null ? fmtMoney(A.dsg.balance) : "not published") +
+        (A.dsg.pp != null ? " (" + fmtExact(A.dsg.pp) + " per pupil at its schools on this site)" : "") + ".");
+      c.figures.push(fig("dsg_balance", DSG_NAME, A.dsg.balance, A.dsg.pp, A.dsg.year, "DfE section 251 outturn"));
+    }
+    if (A.spendPP != null || (E && E.spendPP != null)) {
+      c.bars = [];
+      if (mineSpend != null) c.bars.push({ label: "This school", v: mineSpend, text: fmtExact(mineSpend), mine: true });
+      if (A.spendPP != null) c.bars.push({ label: name + "'s middle school", v: A.spendPP, text: fmtExact(A.spendPP) });
+      if (E && E.spendPP != null && E.year === A.year) c.bars.push({ label: "England's middle school", v: E.spendPP, text: fmtExact(E.spendPP) });
+      c.barsNote = "Spending per pupil, " + A.year + ". Area figures mix primary and secondary schools.";
     }
     var override = councilLine(d, "high_needs_deficits");
     if (override) c.lines.push(override);
@@ -610,14 +865,16 @@
     }
     var L = P.latest, src = ctxp.source || FALLBACK_CTX.pta.source;
     c.big = L.pp != null ? { v: L.pp, text: fmtExact(L.pp), fmt: "exact", unit: "per pupil" } : { v: L.income, text: fmtExact(L.income), fmt: "exact", unit: "raised" };
-    c.lines.push(fmtExact(L.income) + " raised in " + L.y + (L.periodEnd ? " (year to " + monthYear(L.periodEnd) + ")" : "") +
-      (L.pp != null ? ", " + fmtExact(L.pp) + " per pupil" : "") + (L.spend != null ? "; " + fmtExact(L.spend) + " spent" : "") + ".");
+    // Every PTA figure leads with the school year its accounts end in, as "year to Aug 2025" (series.pta_year).
+    c.lines.push(capital(ptaYearWords(L.y)) + ": " + fmtExact(L.income) + " raised" + (L.pp != null ? ", " + fmtExact(L.pp) + " per pupil" : "") +
+      (L.spend != null ? "; " + fmtExact(L.spend) + " spent" : "") + ".");
     var firstRow = P.years[0];
     if (firstRow && firstRow !== L && firstRow.income) {
       var ch = L.income / firstRow.income - 1;
       c.lines.push(Math.abs(ch) < 0.05 ? "About the same as " + fmtExact(firstRow.income) + " in " + firstRow.y + "." :
-        (ch > 0 ? "Up from " : "Down from ") + fmtExact(firstRow.income) + " in " + firstRow.y + ".");
+        (ch > 0 ? "Up from " : "Down from ") + fmtExact(firstRow.income) + " in the " + ptaYearWords(firstRow.y) + ".");
     }
+    if (P.lower) c.lines.push("This parents' association was matched with lower confidence: check its name on the Charity Commission register.");
     if (d.ptaRank.council && d.ptaRank.council.of) {
       c.lines.push("Number " + d.ptaRank.council.rank + " of " + d.ptaRank.council.of + " registered parents' associations in " + (d.council.name || "the council") + " for money raised per pupil.");
     }
@@ -625,6 +882,7 @@
     c.figures.push(fig("pta_income", "Raised", L.income, L.pp, L.y, src));
     if (L.spend != null) c.figures.push(fig("pta_spend", "Spent", L.spend, L.spendPP, L.y, src));
     c.chart = { label: "Money raised each year", format: "money", points: P.years.filter(function (r) { return r.income != null; }).map(function (r) { return { y: r.y, v: r.income, suspect: false }; }) };
+    if (P.url) { c.link = P.url; c.linkText = "Charity " + P.number + " on the Charity Commission register"; }
     return c;
   }
 
@@ -672,25 +930,72 @@
     return c;
   }
 
+  // This PTFA's money per pupil in the same school year as the money card (its latest return), beside the council's and
+  // England's middle values and up to 3 nearby parents' associations for that same year. With no return of its own the
+  // year is England's latest PTA year (undated England figures are left out). PTA income is never added to the school's
+  // own donations (the two can overlap).
   function ptaGapCard(d) {
-    var E = d.england;
-    if (!E || (E.ptaPP == null && !Object.keys(E.ptaBands).length)) return null;
-    var c = newCard("pta-gap", "stat", "Across England");
-    var bands = E.ptaBands, b1 = num(first(bands, ["1", "band1", "b1"])), b5 = num(first(bands, ["5", "band5", "b5"]));
+    var E = d.england, P = d.pta, A = d.area, src = "Charity Commission register";
+    var eYear = E ? yearLabel(E.ptaYear) : null;
+    var ownYear = P && P.latest ? yearLabel(P.latest.y) : null;
+    var year = ownYear || eYear;
+    var eSame = !!(E && year && (E.ptaByYear || {})[year]);
+    var hasE = !!(eYear && (E.ptaPP != null || Object.keys(E.ptaBands).length));
+    var near = d.nearby && year ? d.nearby.schools.filter(function (r) { return r.pta_pp != null && r.pta_year === year; }).slice(0, 3) : [];
+    var council = A && year ? (A.ptaByYear || {})[year] : null, england = eSame ? E.ptaByYear[year] : null;
+    // The council's same-year median is a comparison on its own, so the card stands when England's figures are missing.
+    if (!hasE && !near.length && !council) return null;
+    var c = newCard("pta-gap", "stat", "How the PTFA compares");
+    var mineRow = P && year ? P.years.filter(function (r) { return r.y === year && r.pp != null; })[0] : null;
+    var cname = A && A.name ? A.name : d.council.name || "The council";
+    var labels = barLabels(near);
+    c.bars = [];
+    if (mineRow) c.bars.push({ label: "This PTFA", v: mineRow.pp, text: fmtExact(mineRow.pp), mine: true });
+    near.forEach(function (r, i) { c.bars.push({ label: labels[i] + " PTA", v: r.pta_pp, text: fmtExact(r.pta_pp) }); });
+    if (council) c.bars.push({ label: cname + "'s middle PTA", v: council.pp, text: fmtExact(council.pp) });
+    if (england) c.bars.push({ label: "England's middle PTA", v: england.pp, text: fmtExact(england.pp) });
+    var when = ptaYearWords(year) + " (" + year + ")";
+    if (!c.bars.length) c.bars = null;
+    else c.barsNote = near.length ? "Raised per pupil, " + when + ". Nearby: the nearest parents' associations with accounts for that year." :
+      "Raised per pupil, " + when + ", among schools with a registered parents' association.";
+    if (mineRow) {
+      // The big number is this PTFA's own, and the comparison is said in words (contract C1), all in one school year.
+      c.big = { v: mineRow.pp, text: fmtExact(mineRow.pp), fmt: "exact", unit: "raised per pupil, " + ptaYearWords(year) };
+      var cw = council ? ratioWords(mineRow.pp, council.pp) : null, ew = england ? ratioWords(mineRow.pp, england.pp) : null;
+      var parts = [cw ? cw + " " + cname + "'s typical PTA (" + fmtExact(council.pp) + ")" : null,
+        ew ? ew + (cw ? " England's" : " England's typical PTA") + " (" + fmtExact(england.pp) + ")" : null].filter(Boolean);
+      c.lines.push(capital(ptaYearWords(year)) + ": this PTFA raised " + fmtExact(mineRow.pp) + " per pupil" + (parts.length ? ", " + parts.join(" and ") : "") + ".");
+      c.figures.push(fig("pta_income", "Raised", mineRow.income, mineRow.pp, year, src));
+    }
+    var bands = hasE ? E.ptaBands : {}, b1 = num(first(bands, ["1", "band1", "b1"])), b5 = num(first(bands, ["5", "band5", "b5"]));
+    var bandYear = hasE ? eYear : null;
     if (b1 != null && b5 != null) {
-      c.big = { v: null, text: fmtExact(b1) + " vs " + fmtExact(b5), fmt: "text", unit: "per pupil" };
+      if (!mineRow) c.big = { v: null, text: fmtExact(b1) + " vs " + fmtExact(b5), fmt: "text", unit: "per pupil" };
       c.lines.push("Parents' associations at schools with the most affluent intakes raised a middle value of " + fmtExact(b1) +
-        " per pupil in " + E.ptaYear + "; at schools with the least affluent intakes, " + fmtExact(b5) + ".");
-      c.figures.push(fig("pta_band1", "Most affluent intakes", null, b1, E.ptaYear, "Charity Commission register"));
-      c.figures.push(fig("pta_band5", "Least affluent intakes", null, b5, E.ptaYear, "Charity Commission register"));
-    } else {
-      c.big = { v: E.ptaPP, text: fmtExact(E.ptaPP), fmt: "exact", unit: "per pupil" };
+        " per pupil in the " + ptaYearWords(bandYear) + "; at schools with the least affluent intakes, " + fmtExact(b5) + (bandYear !== year ? " (a different year)" : "") + ".");
+      c.figures.push(fig("pta_band1", "Most affluent intakes", null, b1, bandYear, src));
+      c.figures.push(fig("pta_band5", "Least affluent intakes", null, b5, bandYear, src));
+    } else if (!mineRow && england) {
+      c.big = { v: england.pp, text: fmtExact(england.pp), fmt: "exact", unit: "per pupil, England's typical PTA" };
+    } else if (!mineRow && council) {
+      c.big = { v: council.pp, text: fmtExact(council.pp), fmt: "exact", unit: "per pupil, " + cname + "'s typical PTA" };
+      c.lines.push("The middle registered parents' association in " + cname + " raised " + fmtExact(council.pp) + " per pupil in the " + ptaYearWords(year) + ".");
+    } else if (!mineRow) {
+      c.big = { v: null, text: year, fmt: "text", unit: "nearby parents' associations" };
     }
-    if (E.ptaPP != null) {
-      c.lines.push("The middle registered parents' association in England raised " + fmtExact(E.ptaPP) + " per pupil in " + E.ptaYear + ".");
-      c.figures.push(fig("pta_pp_median", "England middle value", null, E.ptaPP, E.ptaYear, "Charity Commission register"));
+    if (england) {
+      if (!mineRow) c.lines.push("The middle registered parents' association in England raised " + fmtExact(england.pp) + " per pupil in the " + ptaYearWords(year) + ".");
+      c.figures.push(fig("pta_pp_median", "England middle value", null, england.pp, year, src));
+      if (england.schools != null && E.ptaSchoolsOf && !near.length && year === eYear) c.lines.push(england.schools + " of " + E.ptaSchoolsOf + " schools have a registered parents' association we could match.");
+    } else if (hasE && E.ptaPP != null && mineRow) {
+      // England has no figure for this PTFA's year yet: its latest is said with its own year, never set against this one.
+      c.lines.push("England's latest middle value is for the " + ptaYearWords(eYear) + ": " + fmtExact(E.ptaPP) + " per pupil, a different year.");
     }
-    if (E.ptaSchools != null && E.ptaSchoolsOf) c.lines.push(E.ptaSchools + " of " + E.ptaSchoolsOf + " schools have a registered parents' association we could match.");
+    if (near.length) {
+      var lower = near.map(function (r, i) { return r.ptaLower ? labels[i] + " PTA" : null; }).filter(Boolean);
+      c.lines.push(fsmLine(d.nearby.self, near, "at the other schools shown") + (lower.length ? " " + lower.join(" and ") + (lower.length > 1 ? " were" : " was") + " matched with lower confidence." : ""));
+      near.forEach(function (r, i) { c.figures.push(fig("nearby_pta_pp", labels[i] + " PTA", null, r.pta_pp, year, src)); });
+    }
     c.lines.push("Parent fundraising is not in the IFS report on school spending, so these figures come from the charity register alone.");
     return c;
   }
@@ -758,14 +1063,14 @@
         cards = [introCard(d, mode), ptaRaisedCard(d, "pta-money", ""), registerCard(d), ptaGapCard(d), thanksCard(d), outroCard(d, mode)];
       }
     } else {
-      cards = [introCard(d, mode), pupilsCard(d), fundingCard(d), staffCard(d), reserveCard(d), compareCard(d), councilCard(d),
+      cards = [introCard(d, mode), pupilsCard(d), fundingCard(d), staffCard(d), reserveCard(d), compareCard(d), nearbyCard(d), councilCard(d),
         ptaRaisedCard(d, "pta", "What the PTFA raised"), helpsCard(d), outroCard(d, mode)];
     }
     cards = cards.filter(Boolean).map(function (c) { return finish(c, kicker); });
     var url = d.wrappedUrl + (mode === "ptfa" ? "?mode=ptfa" : "");
     var L = d.latest, text;
     if (mode === "ptfa") {
-      text = d.pta && d.pta.latest ? "What " + d.name + "'s parents' association raised: " + fmtExact(d.pta.latest.income) + " in " + d.pta.latest.y +
+      text = d.pta && d.pta.latest ? "What " + d.name + "'s parents' association raised: " + fmtExact(d.pta.latest.income) + " in the " + ptaYearWords(d.pta.latest.y) +
         " (Charity Commission register). Thank you to every volunteer." : "Parents and friends at " + d.name + ": a story about getting involved.";
     } else {
       var g = L && L.grant != null ? perPupil(L.grant, L.pupils) : null;
@@ -934,18 +1239,83 @@
     }
   }
 
+  // ----------------------------------------------------------------- colour
+  // Every card has its own bold colours, the same on screen and in the video and in light or dark mode (a shared video
+  // shouldn't depend on the sender's settings). ink and big are at least 4.5:1 on bg; blob is decoration only.
+  var THEMES = {
+    indigo:    { bg: "#2B1E7A", ink: "#FFFFFF", sub: "#DCD6FF", big: "#FFD25A", blob: "#FF6FB5" },
+    blue:      { bg: "#0B5FA5", ink: "#FFFFFF", sub: "#D6E9FF", big: "#FFE066", blob: "#5CE1E6" },
+    navy:      { bg: "#13213C", ink: "#FFFFFF", sub: "#C9D3E6", big: "#7CF2D9", blob: "#3D7BFF" },
+    green:     { bg: "#0F5C3A", ink: "#FFFFFF", sub: "#CDEBD9", big: "#C6F57A", blob: "#2FD38A" },
+    plum:      { bg: "#4A1B6B", ink: "#FFFFFF", sub: "#E6D4F5", big: "#FFB3D9", blob: "#B36BFF" },
+    magenta:   { bg: "#9E1654", ink: "#FFFFFF", sub: "#FFD9EA", big: "#FFE3A3", blob: "#FF7AA8" },
+    teal:      { bg: "#0D5257", ink: "#FFFFFF", sub: "#CDEDEE", big: "#FFD25A", blob: "#3FD0C9" },
+    vermilion: { bg: "#A8321C", ink: "#FFFFFF", sub: "#FFE0D6", big: "#FFE28A", blob: "#FF8A5B" },
+    midnight:  { bg: "#17172B", ink: "#FFFFFF", sub: "#D0D0E8", big: "#7CF2D9", blob: "#6C63FF" },
+    sunflower: { bg: "#FFC93C", ink: "#1D1A10", sub: "#3D3520", big: "#4B1D96", blob: "#FF7A45" },
+    cobalt:    { bg: "#2340B8", ink: "#FFFFFF", sub: "#DCE4FF", big: "#9CF5C8", blob: "#FF9F45" }
+  };
+  var CARD_THEME = { intro: "indigo", pupils: "blue", funding: "navy", staff: "green", reserve: "plum", similar: "magenta",
+    nearby: "cobalt", council: "teal", pta: "sunflower", "pta-money": "sunflower", "pta-rank": "vermilion", "pta-gap": "blue", "pta-spend": "green",
+    helps: "vermilion", thanks: "magenta", register: "teal", outro: "midnight", notice: "indigo" };
+  var CYCLE = ["indigo", "blue", "magenta", "green", "vermilion", "teal", "plum", "navy"];
+  // Red and green for "spent more than came in" / "lived within its means": white text on both is above 4.5:1.
+  var TONE = { bad: "#C81E3A", good: "#15803D" };
+  function themeFor(card, index) {
+    return THEMES[CARD_THEME[card.id] || CYCLE[(index || 0) % CYCLE.length]];
+  }
+  // The CSS palette with the card's colours laid over it (status colours keep the site's meanings).
+  function themed(pal, th) {
+    var out = {};
+    Object.keys(pal || {}).forEach(function (k) { out[k] = pal[k]; });
+    out.paper = th.bg; out.card = "#FFFFFF"; out.ink = th.ink; out["ink-2"] = th.sub; out["ink-3"] = th.sub;
+    out.accent = th.big; out.line = th.sub; out["line-strong"] = th.sub; out.grid = th.sub; out.c1 = th.big; out.c2 = th.blob;
+    return out;
+  }
+  function roundBox(g, x, y, w, h, r) {
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x, y, w, h, r); else g.rect(x, y, w, h);
+  }
+  // Horizontal comparison bars: [{label, v, text, mine, tone}], negative values drawn left of a zero line.
+  function drawBars(g, bars, x, y, w, th, s, k) {
+    var vals = bars.map(function (b) { return b.v; }), lo = Math.min.apply(null, [0].concat(vals)), hi = Math.max.apply(null, [0].concat(vals));
+    var span = hi - lo || 1, zero = x + w * (-lo / span), rowH = 96 * s;
+    bars.forEach(function (b, i) {
+      var yy = y + i * rowH;
+      g.textBaseline = "top"; g.textAlign = "left";
+      g.font = (b.mine ? "800 " : "500 ") + Math.round(32 * s) + "px " + FONT;
+      g.fillStyle = b.mine ? th.ink : th.sub;
+      g.fillText(b.label, x, yy);
+      g.textAlign = "right"; g.fillText(b.text, x + w, yy); g.textAlign = "left";
+      var len = Math.abs(b.v) / span * w * k, bx = b.v >= 0 ? zero : zero - len;
+      g.globalAlpha = b.mine || b.tone ? 1 : 0.55;
+      g.fillStyle = b.tone ? TONE[b.tone] : (b.mine ? th.big : th.sub);
+      roundBox(g, bx, yy + 44 * s, Math.max(len, 4 * s), 34 * s, 10 * s); g.fill();
+      g.globalAlpha = 1;
+    });
+    if (lo < 0) { g.fillStyle = th.ink; g.fillRect(zero - 1.5 * s, y + 36 * s, 3 * s, bars.length * rowH - 40 * s); }
+    return y + bars.length * rowH;
+  }
+
   // Draws one card at progress t (0..1) on a width x height canvas (default 1080x1920). opts: {index, count,
   // fade, reducedMotion, qr: {size, dark(r, c)}}. palette: {paper, ink, accent, ...} read from the CSS tokens.
   function drawCard(g, card, t, pal, opts) {
-    opts = opts || {}; pal = pal || {};
+    opts = opts || {};
+    var th = themeFor(card, opts.index);
+    pal = themed(pal || {}, th);
     var w = opts.width || W, h = opts.height || H, s = w / W;
     if (opts.reducedMotion) t = 1;
     t = clamp(t == null ? 1 : t, 0, 1);
     var k = ease(t / 0.55), M = 96 * s, inner = w - 2 * M, footY = h - 150 * s;
     g.save();
     g.globalAlpha = 1;
-    g.fillStyle = col(pal, "paper", "#fff"); g.fillRect(0, 0, w, h);
-    g.fillStyle = col(pal, "accent", "#000"); g.fillRect(0, 0, w, 18 * s);
+    g.fillStyle = th.bg; g.fillRect(0, 0, w, h);
+    // Two soft shapes drifting in, Wrapped-style; behind everything, light enough that text keeps its contrast.
+    g.globalAlpha = 0.2; g.fillStyle = th.blob;
+    g.beginPath(); g.arc(w * 0.95 + (1 - k) * 80 * s, h * 0.07, w * 0.4, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(w * 0.02, h * 0.95 - (1 - k) * 80 * s, w * 0.32, 0, Math.PI * 2); g.fill();
+    g.globalAlpha = 1;
+    g.fillStyle = th.big; g.fillRect(0, 0, w, 18 * s);
     g.font = "700 " + Math.round(34 * s) + "px " + FONT;
     g.fillStyle = col(pal, "accent", "#000"); g.textAlign = "left"; g.textBaseline = "top";
     g.fillText(card.kicker || "In 30 seconds", M, 110 * s);
@@ -959,11 +1329,11 @@
       var label = card.status.icon + " " + card.status.label;
       g.font = "700 " + Math.round(36 * s) + "px " + FONT;
       var bw = g.measureText(label).width + 48 * s, bh = 64 * s;
-      g.lineWidth = 4 * s; g.strokeStyle = col(pal, card.status.colour, "#000"); g.fillStyle = col(pal, "card", "#fff");
+      g.lineWidth = 4 * s; g.strokeStyle = col(pal, card.status.colour, card.status.fallback || "#000"); g.fillStyle = col(pal, "card", "#fff");
       g.beginPath();
       if (g.roundRect) g.roundRect(M, y, bw, bh, bh / 2); else g.rect(M, y, bw, bh);
       g.fill(); g.stroke();
-      g.fillStyle = col(pal, "ink", "#000"); g.textBaseline = "middle";
+      g.fillStyle = "#14161A"; g.textBaseline = "middle";
       g.fillText(label, M + 24 * s, y + bh / 2);
       g.textBaseline = "top";
       y += bh + 30 * s;
@@ -992,6 +1362,19 @@
       }
       y += 20 * s;
     }
+    if (card.verdict) {
+      var vt = card.verdict, vpad = 28 * s, vh = 200 * s;
+      g.fillStyle = TONE[vt.tone] || th.big; roundBox(g, M, y, inner, vh, 28 * s); g.fill();
+      g.font = "800 " + Math.round(fitFont(g, vt.text, inner - 2 * vpad, 56 * s, "800")) + "px " + FONT;
+      g.fillStyle = "#FFFFFF"; g.textBaseline = "top"; g.textAlign = "left";
+      g.fillText(vt.text, M + vpad, y + vpad);
+      paragraph(g, vt.sub, M + vpad, y + vpad + 72 * s, inner - 2 * vpad, 32 * s, "#FFFFFF", "600", 2, 1.2);
+      y += vh + 30 * s;
+    }
+    if (card.bars && card.bars.length) {
+      y = drawBars(g, card.bars, M, y, inner, th, s, opts.reducedMotion ? 1 : ease(t / 0.6)) + 16 * s;
+      if (card.barsNote) y = paragraph(g, card.barsNote, M, y, inner, 26 * s, th.sub, "400", 2) + 16 * s;
+    }
     var qrSize = card.qr && opts.qr ? 380 * s : 0, limit = footY - (qrSize ? qrSize + 40 * s : 0) - 20 * s;
     if (card.chart && card.chart.points.length) {
       // The chart gives up height (down to 340 px) before the text has to shrink below 31 px.
@@ -1002,7 +1385,7 @@
       var x0 = M;
       card.split.forEach(function (p, i) {
         var bwid = inner * p.share * k;
-        g.fillStyle = col(pal, i === 0 ? "accent" : ["c2", "c3", "c4", "band"][(i - 1) % 4], "#888");
+        g.fillStyle = i === 0 ? th.big : ["#FFFFFF", th.blob, th.sub, "#FFB86B"][(i - 1) % 4];
         g.fillRect(x0, y, Math.max(0, bwid), 60 * s);
         x0 += inner * p.share;
       });
@@ -1124,7 +1507,8 @@
     adapt: adapt, buildCards: buildCards, planFrames: planFrames, drawCard: drawCard, encodeVideo: encodeVideo,
     chooseEncoder: chooseEncoder, shareLinks: shareLinks, shareVideo: shareVideo, wrapText: wrapText,
     suspectYears: suspectYears, yearOfPeriodEnd: yearOfPeriodEnd, fmtExact: fmtExact, fmtPupils: fmtPupils,
-    PALETTE_KEYS: PALETTE_KEYS, STATUS: STATUS, CODECS: CODECS,
+    ratioWords: ratioWords, charityUrl: charityUrl, ptaYearWords: ptaYearWords,
+    PALETTE_KEYS: PALETTE_KEYS, STATUS: STATUS, CODECS: CODECS, THEMES: THEMES, CARD_THEME: CARD_THEME,
     LIBS: { mp4Muxer: MP4_MUXER_URL, qrcode: QRCODE_URL }
   };
   root.MoneyWrapped = API;
@@ -1305,9 +1689,16 @@
     cards.forEach(function (c) {
       var li = el("li"); li.appendChild(el("h3", null, c.title));
       if (c.big && c.big.text) li.appendChild(el("p", "wr-big", c.big.text + (c.big.unit ? " " + c.big.unit : "")));
+      if (c.verdict) li.appendChild(el("p", "wr-big", (c.verdict.tone === "bad" ? "Red: " : "Green: ") + c.verdict.text + ". " + c.verdict.sub));
+      if (c.bars && c.bars.length) {
+        var ul = el("ul");
+        c.bars.forEach(function (b) { ul.appendChild(el("li", null, b.label + ": " + b.text)); });
+        li.appendChild(ul);
+        if (c.barsNote) li.appendChild(el("p", "muted small", c.barsNote));
+      }
       c.lines.forEach(function (l) { li.appendChild(el("p", null, l)); });
       if (c.source) li.appendChild(el("p", "muted small", "Source: " + c.source));
-      if (c.link) { var a = el("a", null, c.link); a.href = c.link; li.appendChild(a); }
+      if (c.link) { var a = el("a", null, c.linkText || c.link); a.href = c.link; li.appendChild(a); }
       list.appendChild(li);
     });
     text.appendChild(list);

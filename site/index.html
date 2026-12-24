@@ -28,6 +28,7 @@
 </script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/welcome.css">
 </head>
 <body class="home">
 <header class="topbar">
@@ -148,9 +149,10 @@
     <div class="home-about-cols">
       <div>
         <h2>Applying for September 2027</h2>
-        <p>Reception (primary) applications in England close on <strong>15 January 2027</strong>. Secondary applications closed on 31 October 2026; you can still apply late through your council.</p>
+        <p data-before-close="2027-01-15">Reception (primary) applications in England close on <strong>15 January 2027</strong>. Secondary applications closed on 31 October 2026; you can still apply late through your council.</p>
+        <p data-after-close="2027-01-15" hidden>The Reception (primary) deadline in England was <strong>15 January 2027</strong>, and secondary applications closed on 31 October 2026. You can still apply late for either, through your council. Primary offers come on 16 April 2027.</p>
         <ul>
-          <li><a href="/primary.html">Primary school applications: apply by 15 January 2027</a></li>
+          <li><a href="/primary.html">Primary school applications: <span data-before-close="2027-01-15">apply by 15 January 2027</span><span data-after-close="2027-01-15" hidden>how to apply late</span></a></li>
           <li><a href="/apply.html">How to apply for a school place, including late applications</a></li>
           <li><a href="/faq.html">Questions families ask about admissions</a></li>
         </ul>
@@ -185,6 +187,10 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/protomaps-leaflet@5.1.0/dist/protomaps-leaflet.js"></script>
+<script type="module">
+  import { showByDate } from "./js/deadlines.js";
+  showByDate();
+</script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

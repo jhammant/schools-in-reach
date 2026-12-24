@@ -585,3 +585,592 @@ test("no banned words in any card string, either mode, or in the unit's front-en
   // Assert
   for (const text of all) for (const word of BANNED) assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `"${word}" in: ${text.slice(0, 120)}`);
 });
+
+test("the funding card shows spending per pupil in red when the school spent more than came in", () => {
+  // Arrange: William Patten 2025-26 spent £4,097,753 against £3,927,968 income
+  const { m } = model();
+  const L = pf(LATEST), spp = Math.round(L.total_expenditure / L.pupils), ipp = Math.round(L.total_income / L.pupils);
+  // Act
+  const c = card(m, "funding");
+  // Assert
+  assert.equal(c.verdict.tone, "bad");
+  assert.ok(c.verdict.text.includes(spp.toLocaleString("en-GB")), c.verdict.text);
+  assert.ok(c.verdict.sub.includes((spp - ipp).toLocaleString("en-GB")) && c.verdict.sub.startsWith("▼"), c.verdict.sub);
+  assert.ok(c.lines.some((l) => l.startsWith("Spending was ")), "the text version says it too");
+});
+
+test("the funding card is green when a school spent less than came in", () => {
+  // Arrange: a year with an in-year surplus
+  const f = fixture();
+  const y = LATEST;
+  f.sx.m.total_expenditure[y] = { v: pf(y).total_income - 43_250, pp: (pf(y).total_income - 43_250) / pf(y).pupils };
+  // Act
+  const c = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school"), "funding");
+  // Assert
+  assert.equal(c.verdict.tone, "good");
+  assert.ok(c.verdict.sub.startsWith("✓"), c.verdict.sub);
+});
+
+test("PTFA comparison bars put this PTFA beside England in the same year", () => {
+  // Act
+  const c = card(model({}, "ptfa").m, "pta-gap");
+  // Assert
+  assert.equal(c.title, "How the PTFA compares");
+  assert.ok(c.bars && c.bars.length >= 2, JSON.stringify(c.bars));
+  assert.ok(c.bars[0].mine && c.bars[0].label === "This PTFA");
+  assert.ok(c.bars.some((b) => b.label === "England's middle PTA" && b.v === 31));
+  assert.ok(c.barsNote.includes("2024-25"));
+});
+
+test("every card is drawn on its own bold background", () => {
+  // Arrange
+  const fills = [];
+  const g = new Proxy({}, { get: (o, k) => (k in o ? o[k] : (k === "measureText" ? () => ({ width: 100 }) : () => {})),
+    set: (o, k, v) => { if (k === "fillStyle") fills.push(v); o[k] = v; return true; } });
+  const { m } = model();
+  // Act
+  const firsts = m.cards.map((c, i) => { fills.length = 0; MW.drawCard(g, c, 1, {}, { index: i, count: m.cards.length }); return fills[0]; });
+  // Assert: the first fill is the card background, and the cards don't all share one
+  assert.ok(new Set(firsts).size >= 5, firsts.join(","));
+  assert.ok(firsts.every((f) => /^#[0-9A-F]{6}$/i.test(f)), firsts.join(","));
+});
+
+// ---------------------------------------------------------------- nearby (the SHARED 'nearby' contract in /data/s)
+// A synthetic contract in exactly the SHARED shape: this school's row from the gold file's 2024-25 return, then 8
+// fictional neighbours nearest first (one without a 2024-25 return, two academies, PTA years 2024-25 and 2023-24).
+// rank and medians are worked out from the rows, as the build does.
+const NEARBY_YEAR = "2024-25";
+function nearbyContract() {
+  const g = pf(NEARBY_YEAR), pp = (v) => Math.round(v / g.pupils);
+  const self = { urn: String(gold.urn), name: gold.name, p: "/school/130932-william-patten-primary-school/", mi: 0, status: "in_deficit",
+    pupils: g.pupils, spend_pp: pp(g.total_expenditure), income_pp: pp(g.total_income), gov_pp: pp(g.grant_funding), reserve_pp: pp(g.revenue_reserve),
+    fsm_pct: g.fsm_pct, pta_pp: pp(gold.ptfa.years[NEARBY_YEAR].income), pta_year: NEARBY_YEAR };
+  const row = (urn, name, mi, extra) => ({ urn: String(urn), name, p: `/school/${urn}-x/`, mi, ...extra });
+  const schools = [
+    row(900001, "Elm Lane Primary School", 0.2, { status: "healthy", pupils: 410, spend_pp: 9120, fsm_pct: 22.4, pta_pp: 64, pta_year: "2024-25" }),
+    row(900002, "Oak Hill Primary School", 0.3, { status: "tight", pupils: 380.5, spend_pp: 8410, fsm_pct: 31, pta_pp: 12, pta_year: "2023-24" }),
+    row(900003, "Birch Road Primary School", 0.4, { fsm_pct: 18.2, pta_pp: 40, pta_year: "2024-25" }),
+    row(900004, "St Anne's Church of England Primary School", 0.5, { status: "healthy", pupils: 205, spend_pp: 8990, fsm_pct: 15, pta_pp: 85, pta_year: "2024-25" }),
+    row(900005, "Rowan Academy", 0.6, { academy: true, status: "large_reserves", pupils: 630, spend_pp: 8200, fsm_pct: 40.1 }),
+    row(900006, "Maple Grove Primary School", 0.7, { status: "healthy", pupils: 300, spend_pp: 9500, pta_pp: 20, pta_year: "2024-25" }),
+    row(900007, "Willow Park Primary Academy", 0.8, { academy: true, pupils: 415, spend_pp: 8700 }),
+    row(900008, "Hazel Street Primary School", 0.9, { status: "healthy", pupils: 240, spend_pp: 8050 }),
+  ];
+  const values = [self, ...schools].map((r) => r.spend_pp).filter((v) => v != null).sort((a, b) => a - b);
+  const mid = values.length % 2 ? values[(values.length - 1) / 2] : (values[values.length / 2 - 1] + values[values.length / 2]) / 2;
+  return { year: NEARBY_YEAR, phase: "Primary", radius_mi: 0.9, self, schools,
+    medians: { spend_pp: Math.round(mid) },
+    rank: { spend_pp: { rank: values.filter((v) => v > self.spend_pp).length + 1, of: values.length } } };
+}
+function nearbyModel(nearby, mode = "school", edit = () => {}) {
+  const f = fixture();
+  if (nearby !== undefined) f.s.nearby = nearby;
+  edit(f);
+  return MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), mode);
+}
+const textOf = (c) => strings(c).join(" | ");
+
+test("the nearby card follows the similar card and shows the contract's spending rank", () => {
+  // Arrange
+  const contract = nearbyContract();
+  // Act
+  const m = nearbyModel(contract);
+  const c = card(m, "nearby");
+  // Assert
+  assert.deepEqual(m.cards.map((x) => x.id), ["intro", "pupils", "funding", "staff", "reserve", "similar", "nearby", "council", "pta", "helps", "outro"]);
+  const { rank, of } = contract.rank.spend_pp;
+  assert.equal(c.big.text, `${rank}th of ${of}`);
+  assert.equal(c.big.text, "4th of 8");
+  assert.equal(c.big.unit, "for spending per pupil among nearby primary schools");
+  assert.ok(c.lines[0].includes("the 4th highest of 8 nearby primary schools"), c.lines[0]);
+  assert.ok(c.lines[0].includes(MW.fmtExact(contract.medians.spend_pp)), c.lines[0]);
+});
+
+test("nearby bars are the contract's spend_pp for this school and its 4 nearest neighbours with figures", () => {
+  // Arrange
+  const contract = nearbyContract();
+  const nearest = contract.schools.filter((r) => r.spend_pp != null).slice(0, 4);
+  // Act
+  const c = card(nearbyModel(contract), "nearby");
+  // Assert
+  assert.deepEqual(c.bars.map((b) => b.v), [contract.self.spend_pp, ...nearest.map((r) => r.spend_pp)]);
+  assert.equal(c.bars[0].v, Math.round(pf(NEARBY_YEAR).total_expenditure / pf(NEARBY_YEAR).pupils), "this school's bar is its gold 2024-25 figure");
+  assert.deepEqual(c.bars.map((b) => b.label), ["This school", "Elm Lane", "Oak Hill", "St Anne's", "Rowan"]);
+  assert.deepEqual(c.bars.map((b) => !!b.mine), [true, false, false, false, false]);
+  assert.deepEqual(c.bars.map((b) => b.text), c.bars.map((b) => MW.fmtExact(b.v)));
+  assert.ok(c.barsNote.startsWith("Spending per pupil, 2024-25"), c.barsNote);
+  assert.ok(c.figures.length >= 5 && c.figures.every((f) => f.year === NEARBY_YEAR && f.source), JSON.stringify(c.figures));
+  assert.match(c.source, /2024-25, DfE CFR return/);
+  assert.match(c.source, /2024-25, DfE AAR return/);
+});
+
+test("the nearby card names its year, the different intakes and the mixed council-run and academy years", () => {
+  // Arrange
+  const contract = nearbyContract();
+  // Act
+  const all = card(nearbyModel(contract), "nearby").lines.join(" ");
+  const councilOnly = nearbyModel(nearbyContract(), "school", (f) => f.s.nearby.schools.forEach((r) => delete r.academy));
+  // Assert
+  assert.match(all, /In 2024-25 this school spent/);
+  assert.match(all, /different intakes: 13\.4% of pupils here are eligible for free school meals, against 15% to 40\.1%/);
+  assert.match(all, /Council-run years run April-March and academy years September-August/);
+  assert.match(all, /These are 2024-25 figures.*this school's latest is 2025-26/, "two years shown together are each labelled");
+  assert.match(all, /this one included, all within 0\.9 miles/);
+  assert.doesNotMatch(card(councilOnly, "nearby").lines.join(" "), /April-March/);
+});
+
+test("without the nearby contract the school story is unchanged", () => {
+  for (const nearby of [undefined, null, {}, { year: "2024-25", schools: [] }]) {
+    // Act
+    const m = nearbyModel(nearby);
+    // Assert
+    assert.deepEqual(m.cards.map((c) => c.id), ["intro", "pupils", "funding", "staff", "reserve", "similar", "council", "pta", "helps", "outro"], JSON.stringify(nearby));
+  }
+});
+
+test("a malformed nearby contract never throws and never prints 0, NaN or a missing value", () => {
+  // Arrange
+  const broken = [
+    "nearby", 7, [], { schools: "x" }, { year: 2024, schools: nearbyContract().schools },
+    { year: "2024-25", schools: [null, 5, "x", { name: 7 }, { urn: "1" }] },
+    { ...nearbyContract(), self: "x", rank: { spend_pp: { rank: "first", of: 2 } }, medians: { spend_pp: "abc" } },
+    { ...nearbyContract(), rank: { spend_pp: { rank: 9, of: 8 } }, radius_mi: -1, phase: 12 },
+    { ...nearbyContract(), schools: nearbyContract().schools.map((r) => ({ ...r, spend_pp: "lots", fsm_pct: 140, pta_pp: -5, mi: null, academy: "yes" })) },
+    { ...nearbyContract(), self: { spend_pp: null }, rank: {} },
+    { ...nearbyContract(), rank: {}, schools: nearbyContract().schools.map((r) => ({ ...r, spend_pp: 0 })) },
+  ];
+  for (const nearby of broken) {
+    for (const mode of ["school", "ptfa"]) {
+      // Act
+      const m = nearbyModel(nearby, mode);
+      const c = card(m, mode === "ptfa" ? "pta-gap" : "nearby");
+      // Assert
+      if (!c) continue;
+      const text = textOf(c);
+      assert.doesNotMatch(text, /NaN|undefined|null|£0\b|—/, JSON.stringify(nearby).slice(0, 80) + " -> " + text);
+      for (const b of c.bars || []) assert.ok(typeof b.v === "number" && isFinite(b.v) && b.v > 0, JSON.stringify(b));
+    }
+  }
+  const out = card(nearbyModel(broken[7]), "nearby");
+  assert.equal(out.big, null, "an impossible rank is dropped, the bars stay");
+  assert.equal(out.bars.length, 5);
+  const rankOnly = card(nearbyModel(broken[8]), "nearby");
+  assert.equal(rankOnly.big.text, "4th of 8", "the build's rank stands when neighbour rows are unreadable");
+  assert.equal(rankOnly.bars, undefined);
+  assert.equal(card(nearbyModel(broken[10]), "nearby"), undefined, "no neighbour figures and no rank: no card");
+  assert.equal(card(nearbyModel(broken[9]), "nearby"), undefined, "no figure for this school and no rank: no card");
+});
+
+test("with no rank the nearby card shows only the bars; with one neighbour it still compares", () => {
+  // Arrange
+  const noRank = { ...nearbyContract(), rank: {} };
+  const one = { ...nearbyContract(), rank: {}, schools: nearbyContract().schools.slice(0, 1) };
+  // Act
+  const a = card(nearbyModel(noRank), "nearby"), b = card(nearbyModel(one), "nearby");
+  // Assert
+  assert.equal(a.big, null);
+  assert.equal(a.bars.length, 5);
+  assert.doesNotMatch(a.lines.join(" "), /highest|lowest/);
+  assert.deepEqual(b.bars.map((x) => x.label), ["This school", "Elm Lane"]);
+  assert.match(b.barsNote, /this school and the nearest with figures/);
+});
+
+test("PTFA mode shows at most 3 nearby PTA bars, nearest first, and only from the card's year", () => {
+  // Arrange
+  const contract = nearbyContract();
+  const want = contract.schools.filter((r) => r.pta_year === "2024-25").slice(0, 3);
+  // Act
+  const c = card(nearbyModel(contract, "ptfa"), "pta-gap");
+  const near = c.bars.filter((b) => / PTA$/.test(b.label) && !/middle/.test(b.label));
+  // Assert
+  assert.deepEqual(near.map((b) => b.label), ["Elm Lane PTA", "Birch Road PTA", "St Anne's PTA"]);
+  assert.deepEqual(near.map((b) => b.v), want.map((r) => r.pta_pp));
+  assert.ok(!near.some((b) => b.label.startsWith("Oak Hill")), "a 2023-24 PTA is not set beside 2024-25 figures");
+  assert.ok(c.bars[0].mine && c.bars[0].label === "This PTFA");
+  assert.equal(c.bars[0].v, Math.round(gold.ptfa.years["2024-25"].income / pupilsOf("2024-25")));
+  assert.equal(c.bars[c.bars.length - 1].label, "England's middle PTA");
+  assert.match(c.barsNote, /2024-25/);
+  assert.match(c.lines.join(" "), /different intakes/);
+  assert.match(c.lines.join(" "), /not in the IFS report/);
+  assert.ok(c.figures.filter((f) => f.key === "nearby_pta_pp").every((f) => f.year === "2024-25" && f.source === "Charity Commission register"));
+  assert.ok(!c.figures.some((f) => /donation/i.test(f.key)), "PTA income is never added to school donations");
+});
+
+test("PTFA mode without England figures sets nearby PTAs beside this PTFA's own latest year", () => {
+  // Arrange
+  const contract = nearbyContract();
+  contract.schools[0].pta_confidence = "medium";
+  // Act
+  const c = card(nearbyModel(contract, "ptfa", (f) => { f.england = null; }), "pta-gap");
+  const without = card(nearbyModel(undefined, "ptfa", (f) => { f.england = null; }), "pta-gap");
+  // Assert
+  assert.equal(without, undefined, "no England figures and no contract: no card, as before");
+  assert.deepEqual(c.bars.map((b) => b.label), ["This PTFA", "Elm Lane PTA", "Birch Road PTA", "St Anne's PTA"]);
+  assert.equal(c.big.text, MW.fmtExact(c.bars[0].v));
+  assert.match(c.big.unit, /year to Aug 2025/);
+  assert.match(c.lines.join(" "), /Elm Lane PTA was matched with lower confidence/);
+});
+
+test("PTFA mode treats undated England PTA figures as missing and uses this PTFA's own latest year", () => {
+  // Arrange
+  const contract = nearbyContract();
+  const undated = { id: "england", type: "england", name: "England", pta: { bands: { 1: 96, 5: 6 } } };
+  // Act
+  const c = card(nearbyModel(contract, "ptfa", (f) => { f.england = undated; }), "pta-gap");
+  const without = card(nearbyModel(undefined, "ptfa", (f) => { f.england = undated; }), "pta-gap");
+  // Assert
+  assert.equal(without, undefined, "undated England figures and no contract: no card, never 'in null'");
+  assert.deepEqual(c.bars.map((b) => b.label), ["This PTFA", "Elm Lane PTA", "Birch Road PTA", "St Anne's PTA"]);
+  assert.match(c.barsNote, /2024-25/);
+  assert.match(c.big.unit, /year to Aug 2025/);
+  assert.ok(!c.figures.some((f) => /^pta_band|^pta_pp_median$/.test(f.key)), "undated England figures are left out");
+  assert.doesNotMatch(textOf(c), /\bnull\b|\bundefined\b|NaN/);
+});
+
+test("PTFA mode keeps the council's same-year PTA comparison when England's figures are missing", () => {
+  // Arrange: Hackney publishes a 2024-25 median; England's file did not load and there are no nearby PTAs.
+  const f = fixture();
+  f.council.by_year["2024-25"] = { all: { schools: 60, pta_schools: 12, pta_pp_median: 62.46 } };
+  // Act
+  const m = MW.buildCards(MW.adapt(f.s, f.sx, f.council, null, CTX), "ptfa");
+  const c = card(m, "pta-gap");
+  // Assert
+  assert.ok(c, "the council's median is a comparison on its own");
+  assert.equal(c.big.v, card(m, "pta-money").big.v);
+  assert.match(c.lines[0], /^Year to Aug 2025: this PTFA raised £111 per pupil, about double Hackney's typical PTA \(£62\)\.$/);
+  assert.deepEqual(c.bars.map((b) => b.label), ["This PTFA", "Hackney's middle PTA"]);
+  assert.doesNotMatch(textOf(c), /\bnull\b|\bundefined\b|NaN/);
+});
+
+test("PTFA mode with no per-pupil figure of its own shows the council's same-year median, with its year", () => {
+  // Arrange: no pupil count for 2024-25, so this PTFA has a total but no per-pupil figure; England did not load.
+  const f = fixture();
+  f.council.by_year["2024-25"] = { all: { schools: 60, pta_schools: 12, pta_pp_median: 62.46 } };
+  delete f.sx.pupils["2024-25"];
+  f.s.years.find((r) => r.y === "2024-25").pupils = null;
+  f.sx.pta["2024-25"].income_pp = null;
+  // Act
+  const c = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, null, CTX), "ptfa"), "pta-gap");
+  // Assert
+  assert.deepEqual(c.big, { v: 62.46, text: "£62", fmt: "exact", unit: "per pupil, Hackney's typical PTA" });
+  assert.ok(c.lines.includes("The middle registered parents' association in Hackney raised £62 per pupil in the year to Aug 2025."), c.lines.join("\n"));
+  assert.doesNotMatch(textOf(c), /\bnull\b|\bundefined\b|NaN|nearby/i);
+});
+
+test("with no sx.pta, two returns ending in one school year are added together and a repeated return counts once", () => {
+  // Arrange: the register history alone; the association moved its year end from March to August 2025.
+  const f = fixture();
+  f.sx.pta = {};
+  f.s.pta[0].history = [{ period_end: "2025-03-31", income: 10000, expenditure: 9000 }, { period_end: "2025-08-31", income: 20000, expenditure: 18000 },
+    { period_end: "2025-08-31", income: 20000, expenditure: 18000 }, { period_end: "2024-08-31", income: 32743, expenditure: 36767 }];
+  // Act
+  const d = MW.adapt(f.s, f.sx, f.council, f.england, CTX);
+  // Assert: as series._pta counts it, one row per school year.
+  assert.deepEqual(d.pta.years.map((r) => [r.y, r.income, r.spend]), [["2023-24", 32743, 36767], ["2024-25", 30000, 27000]]);
+  assert.equal(d.pta.latest.pp, Math.round(30000 / pupilsOf("2024-25")));
+});
+
+test("PTFA mode keeps to 3 nearby PTAs when more share the year", () => {
+  // Arrange
+  const contract = nearbyContract();
+  contract.schools.forEach((r, i) => { r.pta_pp = 10 + i; r.pta_year = "2024-25"; });
+  // Act
+  const c = card(nearbyModel(contract, "ptfa"), "pta-gap");
+  // Assert
+  assert.deepEqual(c.bars.filter((b) => !b.mine && !/middle/.test(b.label)).map((b) => b.v), [10, 11, 12]);
+});
+
+test("every card theme, the new nearby one included, keeps ink, sub and big at 4.5:1 or more on its background", () => {
+  // Arrange: WCAG 2 relative luminance and contrast ratio
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const nearbyTheme = MW.CARD_THEME.nearby;
+  // Act / Assert
+  assert.ok(MW.THEMES[nearbyTheme], "nearby has a theme");
+  const others = Object.entries(MW.CARD_THEME).filter(([id]) => id !== "nearby").map(([, t]) => t);
+  assert.ok(!others.includes(nearbyTheme), "the nearby theme is new, not shared with another card");
+  for (const [name, th] of Object.entries(MW.THEMES)) {
+    for (const k of ["ink", "sub", "big"]) assert.ok(ratio(th[k], th.bg) >= 4.5, `${name}.${k} ${ratio(th[k], th.bg).toFixed(2)}:1`);
+  }
+  assert.ok(["#FFFFFF", "#1D1A10"].includes(MW.THEMES[nearbyTheme].ink));
+});
+
+test("the nearby cards draw inside the margins without cutting a line", () => {
+  // Arrange
+  const school = nearbyModel(nearbyContract()), ptfa = nearbyModel(nearbyContract(), "ptfa");
+  for (const [m, id] of [[school, "nearby"], [ptfa, "pta-gap"]]) {
+    const c = card(m, id), f = fakeCanvas();
+    // Act
+    MW.drawCard(f.g, c, 1, PALETTE, { index: m.cards.indexOf(c), count: m.cards.length });
+    // Assert
+    const texts = f.calls.filter((x) => x.op === "fillText");
+    assert.ok(!texts.some((x) => x.t.endsWith("…")), `${id}: ${texts.filter((x) => x.t.endsWith("…")).map((x) => x.t).join(" | ")}`);
+    for (const x of texts.filter((y) => y.align === "left")) assert.ok(x.x >= 90 && x.x + x.width <= 1080 - 90 + 1, `${id} "${x.t}" overflows`);
+    assert.ok(texts.some((x) => x.t === "This school" || x.t === "This PTFA"), id);
+  }
+});
+
+test("no banned words in the nearby cards in either mode", () => {
+  // Arrange
+  const variants = [nearbyContract(), { ...nearbyContract(), rank: { spend_pp: { rank: 1, of: 8 } } }, { ...nearbyContract(), rank: { spend_pp: { rank: 8, of: 8 } } }];
+  // Act
+  const all = variants.flatMap((v) => [nearbyModel(v), nearbyModel(v, "ptfa")]).flatMap((m) => strings(m));
+  // Assert
+  for (const text of all) for (const word of BANNED) assert.ok(!text.toLowerCase().includes(word.toLowerCase()), `"${word}" in: ${text.slice(0, 120)}`);
+  assert.ok(all.some((t) => t.includes("the highest of 8")) && all.some((t) => t.includes("the lowest of 8")));
+});
+
+test("short school names drop the phase and type words but never empty a name", () => {
+  // Arrange
+  const names = { "ST JOHN AND ST JAMES C OF E PRIMARY SCHOOL": "St John and St James", "Hackney Free and Parochial Church of England School (Secondary)": "Hackney Free and Parochial",
+    "The Academy": "The Academy", "Clapton Girls' Academy": "Clapton Girls'", "Mossbourne Community Academy": "Mossbourne" };
+  for (const [name, want] of Object.entries(names)) {
+    // Act
+    const contract = { ...nearbyContract(), schools: [{ urn: "1", name, mi: 0.1, spend_pp: 9000 }] };
+    const c = card(nearbyModel(contract), "nearby");
+    // Assert
+    assert.equal(c.bars[1].label, want);
+  }
+});
+
+// ---------------------------------------------------------------- fix wave 1: comparisons in words, years, bases, links
+const PHRASING = JSON.parse(readFileSync(process.env.PHRASING_CASES || join(here, "data", "phrasing_cases.json"), "utf8"));
+const CC_LINK = "https://register-of-charities.charitycommission.gov.uk/charity-search?p_p_id=uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet" +
+  "&p_p_lifecycle=0&p_p_state=maximized&p_p_mode=view&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_regId=1103834" +
+  "&_uk_gov_ccew_onereg_charitydetails_web_portlet_CharityDetailsPortlet_subId=0";
+// Every line of a card is drawn in full: no ellipsis, and each line's closing words appear (a URL may wrap mid-word).
+function assertFits(c, label) {
+  const f = fakeCanvas();
+  MW.drawCard(f.g, c, 1, PALETTE, { index: 0, count: 10, reducedMotion: true });
+  const texts = f.calls.filter((x) => x.op === "fillText").map((x) => x.t);
+  const drawn = texts.join(" ");
+  assert.ok(!texts.some((t) => t.endsWith("…")), `${label}: cut ${texts.filter((t) => t.endsWith("…")).join(" | ")}`);
+  for (const l of c.lines) if (!/https?:/.test(l)) assert.ok(drawn.includes(l.split(" ").slice(-2).join(" ")), `${label}: not drawn: ${l}`);
+}
+// Hackney's PTA medians from the live council file: 2024-25 is the PTFA's latest school year.
+function withCouncilPta(f, years = { "2024-25": 62.46205357142857, "2023-24": 59.738435453138855 }) {
+  for (const [y, v] of Object.entries(years)) (f.council.by_year[y] ||= { all: {} }).all = { ...(f.council.by_year[y].all || {}), schools: 60, pta_pp_median: v, pta_schools: 12 };
+  return f;
+}
+
+test("ratioWords matches the shared phrasing table (contract C1)", () => {
+  // Arrange
+  assert.ok(PHRASING.length >= 30);
+  for (const c of PHRASING) {
+    // Act / Assert
+    assert.equal(MW.ratioWords(c.a, c.b), c.words, JSON.stringify(c));
+  }
+  for (const bad of ["100", true, NaN, Infinity, [100], {}]) assert.equal(MW.ratioWords(bad, 100), null, String(bad));
+});
+
+test("charityUrl puts the number mid-URL and the PTFA card links the register (contract C9)", () => {
+  // Act
+  const c = card(model({}, "ptfa").m, "pta-money");
+  // Assert
+  assert.equal(MW.charityUrl(1103834), CC_LINK);
+  assert.equal(MW.charityUrl(undefined), "https://register-of-charities.charitycommission.gov.uk/");
+  assert.equal(c.link, CC_LINK);
+  assert.equal(c.linkText, "Charity 1103834 on the Charity Commission register");
+});
+
+test("the PTFA comparison card headlines this PTFA's own per pupil, in the money card's year, with the ratio in words", () => {
+  // Arrange: the PTFA money card's year is the latest return, 2024-25 (the year to Aug 2025).
+  const f = withCouncilPta(fixture());
+  // Act
+  const m = MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "ptfa");
+  const money = card(m, "pta-money"), gap = card(m, "pta-gap");
+  // Assert
+  const want = Math.round(gold.ptfa.years["2024-25"].income / pupilsOf("2024-25"));
+  assert.equal(money.big.v, want);
+  assert.deepEqual([gap.big.v, gap.big.text, gap.big.unit], [want, MW.fmtExact(want), "raised per pupil, year to Aug 2025"], "this PTFA's figure, not England's");
+  assert.equal(gap.lines[0], "Year to Aug 2025: this PTFA raised " + MW.fmtExact(want) + " per pupil, " + MW.ratioWords(want, 62.46205357142857) +
+    " Hackney's typical PTA (£62) and " + MW.ratioWords(want, 31) + " England's (£31).");
+  assert.ok(gap.bars.some((b) => b.label === "Hackney's middle PTA" && b.v === 62.46205357142857));
+  assert.match(gap.barsNote, /year to Aug 2025 \(2024-25\)/);
+  assert.ok(money.lines[0].startsWith("Year to Aug 2025: " + MW.fmtExact(gold.ptfa.years["2024-25"].income) + " raised"), money.lines[0]);
+  assert.match(money.source, /^year to Aug 2025, Charity Commission register/);
+  assertFits(gap, "pta-gap");
+});
+
+test("a council PTA median for another year is never set beside this PTFA's year", () => {
+  // Arrange: Hackney has a median only for 2023-24.
+  const f = withCouncilPta(fixture(), { "2023-24": 59.7 });
+  // Act
+  const gap = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "ptfa"), "pta-gap");
+  // Assert
+  assert.ok(!gap.bars.some((b) => /Hackney/.test(b.label)));
+  assert.doesNotMatch(gap.lines.join(" "), /Hackney's typical PTA/);
+  assert.match(gap.lines[0], /^Year to Aug 2025: this PTFA raised £\d+ per pupil, .+ England's typical PTA \(£31\)\.$/);
+});
+
+test("a PTFA matched with lower confidence says so", () => {
+  // Arrange
+  const f = fixture();
+  f.s.pta[0].match = { method: "llm" };
+  // Act
+  const c = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "ptfa"), "pta-money");
+  // Assert
+  assert.ok(c.lines.some((l) => l.includes("matched with lower confidence")));
+  assert.ok(!card(model({}, "ptfa").m, "pta-money").lines.some((l) => l.includes("lower confidence")));
+});
+
+test("the similar-schools card is School Money's, with its count and year from similar_meta (contract C2)", () => {
+  // Arrange
+  const f = fixture();
+  f.s.similar_meta = { year: LATEST, peers: 17, method: "Same phase, similar size and intake." };
+  // Act
+  const withMeta = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school"), "similar");
+  const without = card(model().m, "similar");
+  // Assert
+  assert.equal(withMeta.barsNote, "School Money's similar schools (17 schools, " + LATEST + "): the closest in phase, size and free school meals.");
+  assert.match(without.barsNote, /^Per pupil in .+\. School Money's similar schools: /);
+  for (const c of [withMeta, without]) {
+    assert.ok(!textOf(c).includes("DfE similar"), "never the DfE's comparison");
+    assert.ok(c.figures.filter((x) => /^similar_/.test(x.key)).every((x) => x.source === "School Money's similar schools"));
+    const spend = c.lines.find((l) => l.startsWith("Spending:"));
+    const mine = Math.round(pf(LATEST).total_expenditure / pf(LATEST).pupils);
+    assert.equal(spend, "Spending: " + MW.fmtExact(mine) + " per pupil, " + MW.ratioWords(mine, 8650) + " the middle of similar schools (£8,650).");
+    assertFits(c, "similar");
+  }
+});
+
+test("the nearby and council cards say the comparison in words", () => {
+  // Arrange
+  const f = fixture();
+  f.council.by_year[LATEST].all.spend_pp_median = 7900;
+  // Act
+  const nb = card(nearbyModel(nearbyContract()), "nearby");
+  const council = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school"), "council");
+  // Assert
+  const c = nearbyContract(), words = MW.ratioWords(c.self.spend_pp, c.medians.spend_pp);
+  assert.ok(nb.lines[0].endsWith("That is " + words + " the middle value, " + MW.fmtExact(c.medians.spend_pp) + "."), nb.lines[0]);
+  const mine = Math.round(pf(LATEST).total_expenditure / pf(LATEST).pupils);
+  assert.ok(council.lines.includes("This school spent " + MW.ratioWords(mine, 7900) + " Hackney's middle school per pupil in " + LATEST + "."), council.lines.join("\n"));
+  assert.match(council.barsNote, /mix primary and secondary/);
+  assertFits(nb, "nearby");
+  assertFits(council, "council");
+});
+
+test("deficit cards add one calm line: schools in deficit keep running while a plan brings the budget back", () => {
+  // Act
+  const { m } = model();
+  const reserve = card(m, "reserve"), council = card(m, "council");
+  // Assert
+  assert.ok(reserve.lines.includes("Schools in deficit keep running: the council agrees a plan to bring the budget back into balance."), reserve.lines.join("\n"));
+  assert.ok(council.lines.includes("Schools in deficit keep running: the council or trust agrees a plan to bring the budget back into balance."));
+  assertFits(reserve, "reserve");
+  assertFits(council, "council");
+  // A healthy school's reserve card has no deficit line.
+  const f = fixture();
+  for (const y of YEARS) f.sx.m.revenue_reserve[y] = { v: 300000, pp: 300000 / pupilsOf(y) };
+  f.s.status = "healthy";
+  const healthy = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school"), "reserve");
+  assert.ok(!healthy.lines.some((l) => /keep running/.test(l)));
+});
+
+test("the council card names the DSG measure with its year, denominator and provisional status (contract C8)", () => {
+  // Arrange
+  const f = fixture();
+  f.council.dsg[LATEST].provisional = true;
+  // Act
+  const c = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school"), "council");
+  // Assert
+  assert.ok(c.lines.includes("Council's Dedicated Schools Grant balance (all four blocks), " + LATEST + " (provisional): -£21.5m (-£640 per pupil at its schools on this site)."), c.lines.join("\n"));
+  assert.equal(c.figures.find((x) => x.key === "dsg_balance").label, "Dedicated Schools Grant balance (all four blocks)");
+  assert.doesNotMatch(textOf(c), /high needs \(Dedicated Schools Grant\) balance|High needs balance/);
+});
+
+test("reserve_basis labels the reserve the series shows; without it the card reads as before (contract C3)", () => {
+  // Arrange
+  const f = fixture();
+  f.s.academy = true; f.s.tags.governance = "academy"; f.s.trust = "Example Learning Trust";
+  f.sx.reserve_basis = "incl_trust_share";
+  // Act
+  const c = card(MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school"), "reserve");
+  const plain = card(model().m, "reserve");
+  // Assert
+  assert.ok(c.lines[0].startsWith("Reserve at the end of " + LATEST + ", including its share of the trust's reserve: "), c.lines[0]);
+  assert.equal(c.big.unit, "reserve, including its share of the trust's");
+  assert.equal(c.figures[0].v, pf(LATEST).revenue_reserve, "the series figure, as /data/sx gives it");
+  assert.ok(c.lines.includes("Schools in deficit keep running: Example Learning Trust agrees a plan to bring the budget back into balance."));
+  assert.ok(plain.lines[0].startsWith("Reserve at the end of " + LATEST + ": "));
+  assert.equal(plain.big.unit, "reserve");
+});
+
+test("reserve held by the trust: its own grey badge and a supportive story, never 'Tight' or a deficit (contract C4)", () => {
+  // Arrange: an academy in a pooling trust, own reserve £0 every year.
+  const f = fixture();
+  Object.assign(f.s, { academy: true, trust: "Example Learning Trust", status: "reserve_held_by_trust", label: "Reserve held by the trust", reason: "" });
+  f.s.tags.governance = "academy";
+  for (const y of YEARS) f.sx.m.revenue_reserve[y] = { v: 0, pp: 0 };
+  // Act
+  const m = MW.buildCards(MW.adapt(f.s, f.sx, f.council, f.england, CTX), "school");
+  const reserve = card(m, "reserve");
+  // Assert
+  assert.deepEqual(MW.STATUS.reserve_held_by_trust, { label: "Reserve held by the trust", icon: "◇", colour: "held", fallback: "#6b7280" });
+  assert.ok(MW.PALETTE_KEYS.includes("held"));
+  assert.equal(reserve.status.key, "reserve_held_by_trust");
+  assert.ok(reserve.lines.some((l) => l.startsWith("Example Learning Trust keeps the reserves of all its academies together") && l.includes("not a shortfall")));
+  assert.ok(!reserve.lines.some((l) => /keep running|recovery plan/.test(l)));
+  for (const c of m.cards) assert.doesNotMatch(textOf(c), /\bTight\b/, c.id);
+  const helps = card(m, "helps");
+  // wrapped.context_doc() carries the held story (the pytest wrapper passes it in); without it the healthy wording stands.
+  const held = (CTX.what_helps || {}).reserve_held_by_trust;
+  if (held) assert.equal(helps.lines[0], held.text);
+  assert.doesNotMatch(helps.lines[0], /recovery|deficit/);
+  // The badge outline is the neutral grey when the palette has no --held.
+  const fc = fakeCanvas();
+  const strokes = [];
+  const g = new Proxy(fc.g, { set: (o, k, v) => { if (k === "strokeStyle") strokes.push(v); o[k] = v; return true; } });
+  MW.drawCard(g, reserve, 1, {}, { index: 4, count: m.cards.length });
+  assert.ok(strokes.includes("#6b7280"), strokes.join(","));
+  assertFits(reserve, "held reserve");
+});
+
+test("only genuine per-year entries in sx.flags.suspect mark a year (the series shape)", () => {
+  for (const [flags, marked] of [
+    [{ falling_rolls: null, pass_through: null, high_send: { ehcp_pct: 5.5 }, suspect: {}, not_reported: {} }, []],
+    [{ falling_rolls: null, suspect: { "2024-25": ["pupils"] }, not_reported: {} }, ["2024-25"]],
+    [{ suspect: { "2023-24": [], "2022-23": ["total_income"] } }, ["2022-23"]],
+    [{ "2023-24": [] }, []],
+  ]) {
+    // Arrange
+    const f = fixture();
+    f.sx.flags = flags;
+    // Act
+    const data = MW.adapt(f.s, f.sx, f.council, f.england, CTX);
+    // Assert
+    assert.deepEqual(data.years.filter((r) => r.suspect).map((r) => r.y), marked, JSON.stringify(flags));
+  }
+});
+
+test("with reserve_basis, a year the series leaves out has no reserve rather than another basis's figure (contract C3)", () => {
+  // Arrange: the trust-share basis has no figure for 2024-25, which /data/s still carries.
+  const f = fixture();
+  f.sx.reserve_basis = "incl_trust_share";
+  delete f.sx.m.revenue_reserve["2024-25"];
+  // Act
+  const data = MW.adapt(f.s, f.sx, f.council, f.england, CTX);
+  const without = MW.adapt(f.s, { ...f.sx, reserve_basis: undefined }, f.council, f.england, CTX);
+  // Assert
+  assert.equal(data.years.find((r) => r.y === "2024-25").reserve, null);
+  assert.equal(without.years.find((r) => r.y === "2024-25").reserve, pf("2024-25").revenue_reserve, "today's fallback without reserve_basis");
+});
+
+test("federation years: the PTFA cards never divide by the whole federation's pupils", () => {
+  // Arrange: a federation lead school whose every return covers the whole federation (series.federation_years)
+  const flags = { suspect: {}, federation_years: YEARS };
+  // Act
+  const school = model({ flags }).m, ptfa = model({ flags }, "ptfa").m;
+  // Assert: PTA totals stay, with no per-pupil figure beside them
+  for (const m of [school, ptfa]) {
+    // This association's own figures (England's and band medians are per pupil by definition).
+    const figures = m.cards.flatMap((c) => c.figures || []).filter((f) => ["pta_income", "pta_spend", "pta_line"].includes(f.key));
+    assert.ok(figures.length > 0);
+    for (const f of figures) assert.equal(f.pp == null, true, f.key + " " + f.year + " pp " + f.pp);
+  }
+  assert.equal(card(school, "pta").figures.find((f) => f.key === "pta_income").v, 48547);
+});

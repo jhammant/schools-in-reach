@@ -6,6 +6,25 @@
 # `railway up` skips them and the image builds without a site: `"/site": not found`.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# This ships whatever checkout it runs in, so an old one would roll the live site back. Stop unless HEAD
+# has everything on origin/main and nothing that gets built or shipped is uncommitted.
+# DEPLOY_ANY_CHECKOUT=1 skips the check, for an emergency or a deliberate rollback.
+if [ "${DEPLOY_ANY_CHECKOUT:-}" != "1" ]; then
+  ROOT="$HERE/../.."
+  if ! git -C "$ROOT" fetch --quiet origin main; then
+    echo "Deploy aborted: could not fetch origin/main, so this checkout may be out of date. DEPLOY_ANY_CHECKOUT=1 skips this check." >&2
+    exit 1
+  fi
+  if ! git -C "$ROOT" merge-base --is-ancestor origin/main HEAD; then
+    echo "Deploy aborted: this checkout is missing $(git -C "$ROOT" rev-list --count HEAD..origin/main) commit(s) from origin/main, so it would take the live site back. Update it first. DEPLOY_ANY_CHECKOUT=1 skips this check." >&2
+    exit 1
+  fi
+  CHANGED="$(git -C "$ROOT" status --porcelain --untracked-files=normal -- site pipeline deploy)"
+  if [ -n "$CHANGED" ]; then
+    printf 'Deploy aborted: uncommitted changes in site/, pipeline/ or deploy/. Commit them first. DEPLOY_ANY_CHECKOUT=1 skips this check.\n%s\n' "$CHANGED" >&2
+    exit 1
+  fi
+fi
 # School Money is a separate service: build and deploy it with deploy/money/deploy.sh. build_pages
 # reads site_money/data/status.json (when present) to link school pages to it.
 # House offers (TermMinder, BinMinder reminders) come from the shared feed on hammantlabs.com and are

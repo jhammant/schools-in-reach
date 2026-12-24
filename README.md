@@ -109,7 +109,11 @@ The generated `site/data/` (about 400 MB) and the 3 GB basemap are not in this
 repository; the pipelines rebuild them. `pipeline/tiles/build.sh` builds the UK
 PMTiles basemap, which the live site serves from S3 behind CloudFront.
 
-Deployment is a container of nginx plus the static site: see `deploy/railway/`.
+Deployment is a container of nginx plus the static site: see `deploy/railway/`. `deploy.sh` ships the
+checkout it runs in, so it first fetches `origin/main` and stops if the checkout is missing any of
+it, or has uncommitted changes in `site/`, `pipeline/` or `deploy/`. `DEPLOY_ANY_CHECKOUT=1` skips
+that check, for an emergency or a deliberate rollback. School Money is a second container with its own
+`deploy/money/deploy.sh`, which makes the same check.
 
 ## Admissions data
 
@@ -244,6 +248,13 @@ on 16 January, 2 March and 17 April 2027 to move to the next date. For the follo
 replace the file's dates with newly checked ones and their sources; never roll them forward
 by arithmetic. Without the file, pages carry no season wording.
 
+The hand-written pages (`index.html`, `primary.html`, `apply.html`) carry the wording for both
+sides of the Reception deadline, and `site/js/deadlines.js` shows the right one from the
+visitor's date: `data-before-close="2027-01-15"` up to the end of that day, `data-after-close`
+from the next. Their titles and descriptions, and the line in `llms.txt`, are static: change
+them in the 16 January deploy. The My plan timeline (`site/js/timeline.js`) works its dates out
+from today's and moves to the next intake on 1 September.
+
 ### IndexNow (Bing, Yahoo, DuckDuckGo, Ecosia)
 
 `pipeline/seo/indexnow.py` notifies IndexNow engines about both sites' pages. Set
@@ -258,7 +269,10 @@ deploy. Then:
   to `INDEXNOW_WAIT` seconds (default 1200) until the live site serves the key file and the
   sitemap index that was just built, reads the live sitemap, and posts every page URL to
   `api.indexnow.org` in batches of 10,000. A failed submission never fails the deploy.
-- Without `INDEXNOW_KEY` nothing is written, fetched or sent.
+- School Money submits only when a page's HTML has changed since the last accepted submission. Its
+  sitemap dates are those of its newest data, not of the build, so its deploy also waits for the live
+  site to serve the new build's `data/pages.sha256` (`deploy/money/fingerprint.py`).
+- Without `INDEXNOW_KEY` no key file is written, and nothing is fetched or sent.
 
 ```bash
 INDEXNOW_KEY=… python3 pipeline/seo/indexnow.py submit https://money.schoolsinreach.com/sitemap.xml --dry-run
@@ -306,11 +320,14 @@ Use each property's postcode; optionally set `data-phase="primary"` or
 `data-phase="secondary"` (default: both). Active/trial IDs on approved referring
 hosts get up to five schools per phase, with admissions lines where available.
 Other visitors get three schools total, Ofsted information and a trial link.
-Absent referrers fail to preview. This is a client-side presentation gate over
+Absent referrers fail to preview. If `agents.json` can't be fetched, the widget tries
+once more; if that fails too, a snippet with an agent ID shows the three schools without
+the trial link. Browsers check for a newer `agents.json` on every load, so a branch
+switches on as soon as the deploy is live. This is a client-side presentation gate over
 public data, not authentication or a tamper-proof paywall. School links and the
 Schools in Reach footer credit must remain visible. The iframe requires JavaScript.
 
-The SEO generator also creates ignored `site/embed/slugs.json`, matching the
+The SEO generator also creates ignored `site/embed/slugs/<council>.json` maps, matching the
 actual school URLs without changing `site/data/`. Run it before serving/deploying.
 The widget loads council bundles and shared admissions logic without map libraries.
 It skips analytics: the main initializer captures pageviews, which would include
@@ -321,6 +338,7 @@ operator updates the billing subscription and registry status.
 python3 -m unittest discover -s pipeline/seo -p 'test_*.py'
 node site/js/embed-core.test.mjs
 node site/js/embed.integration.test.mjs
+node site/js/state.test.mjs   # Reception and Year 7 figures at all-through schools
 ```
 
 ## The "Your chances" report: demand test
