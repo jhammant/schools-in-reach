@@ -762,11 +762,28 @@ class PrivateAddressTest(unittest.TestCase):
         # Assert
         self.assertEqual((got[0], got[2], self.asked), (200, "<p>Private</p>", ["/inner"]))
 
+    def test_an_ipv4_address_reached_through_a_translator_is_judged_by_itself(self):
+        # Arrange: a NAT64 network, where the far end shows as 64:ff9b:: followed by the IPv4 address
+        for inner, asked in (("7f00:1", []), ("c0a8:101", []), ("808:808", ["/inner"])):
+            with self.subTest(inner=inner), \
+                    mock.patch.object(socket.socket, "getpeername", return_value=(f"64:ff9b::{inner}", 80, 0, 0)):
+                self.asked.clear()
+                # Act
+                try:
+                    pta_crawl.http_get(f"http://{self.inner}", {"User-Agent": "x"}, 5)
+                    error = None
+                except urllib.error.URLError as err:
+                    error = pta_crawl.classify_error(err)
+                # Assert
+                self.assertEqual((error, self.asked), (None if asked else "PrivateAddress", asked))
+
     def test_which_addresses_are_public(self):
-        for address in ("8.8.8.8", "2a00:1450:4009:81f::200e", "::ffff:8.8.8.8"):
+        for address in ("8.8.8.8", "2a00:1450:4009:81f::200e", "::ffff:8.8.8.8", "64:ff9b::808:808"):
             self.assertTrue(pta_crawl._is_public(address), address)
         for address in ("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
-                        "224.0.0.1", "::1", "fe80::1%en0", "fd00::1", "::ffff:127.0.0.1"):
+                        "224.0.0.1", "::1", "fe80::1%en0", "fd00::1", "::ffff:127.0.0.1",
+                        "64:ff9b::7f00:1", "64:ff9b::a00:1", "64:ff9b::a9fe:a9fe", "64:ff9b:1::808:808", "::7f00:1",
+                        "::ffff:0:7f00:1", "2002:7f00:1::1", "fec0::1", "ff0e::1"):
             self.assertFalse(pta_crawl._is_public(address), address)
 
 

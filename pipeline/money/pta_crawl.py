@@ -813,9 +813,17 @@ class PrivateAddress(OSError):
     """A school website, or a redirect from one, that leads to this computer or a private network."""
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")         # RFC 6052: an IPv4 address behind a translator
+_IPV6_INTERNET = ipaddress.ip_network("2000::/3")     # all the public IPv6 addresses given out so far
+
+
 def _is_public(address) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    ip = getattr(ip, "ipv4_mapped", None) or ip
+    if ip.version == 6:
+        if ip.ipv4_mapped or ip in _NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        elif ip not in _IPV6_INTERNET:
+            return False
     return ip.is_global and not ip.is_multicast
 
 
