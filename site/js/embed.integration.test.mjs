@@ -213,7 +213,8 @@ const { CONFIG } = await import("./config.js");
 const ctas = [new Element("a"), new Element("a")];
 const sales = Object.fromEntries(["#checkout-status", "#copy-code", "#copy-status", "#embed-code", "#agents-contact", "#agents-contact-link"].map((id) => [id, new Element()]));
 sales["#checkout-status"].textContent = "Secure checkout by Stripe.";
-sales["#agents-contact"].hidden = true;
+// The page ships with the contact line in view; the script hides it when no address is configured.
+sales["#agents-contact"].hidden = false;
 sales["#embed-code"].textContent = '<div data-schools-in-reach data-postcode="E8 1DY"></div>';
 globalThis.document = { querySelectorAll: () => ctas, querySelector: (id) => sales[id] };
 // Test both states regardless of what the committed config ships with.
@@ -226,13 +227,14 @@ test("empty checkout disables every sales CTA", () => {
   assert.ok(ctas.every((link) => link.textContent === "Coming soon" && link.attributes["aria-disabled"] === "true" && !link.href));
   assert.equal(sales["#checkout-status"].textContent, "Trial registration is coming soon.");
 });
-test("no contact address configured keeps the contact line hidden", () => {
+test("no contact address configured hides the contact line", () => {
   assert.equal(sales["#agents-contact"].hidden, true);
   assert.equal(sales["#agents-contact-link"].href, undefined);
 });
 CONFIG.agents.contactEmail = "not an address";
+sales["#agents-contact"].hidden = false;
 await import("./agents.js?bad-contact");
-test("a malformed contact address keeps the contact line hidden", () => assert.equal(sales["#agents-contact"].hidden, true));
+test("a malformed contact address hides the contact line", () => assert.equal(sales["#agents-contact"].hidden, true));
 CONFIG.agents.checkoutUrl = "https://checkout.example/trial";
 CONFIG.agents.contactEmail = " agents@example.test ";
 sales["#checkout-status"].textContent = "Secure checkout by Stripe.";

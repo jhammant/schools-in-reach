@@ -41,9 +41,8 @@
     <label class="sr-only" for="postcode">Postcode</label>
     <input id="postcode" name="postcode" inputmode="text" placeholder="Enter a postcode, for example E8 1DY" autocapitalize="characters">
     <button type="submit">Search</button>
-    <button type="button" id="locate" class="icon-btn" title="Use my location" aria-label="Use my location">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="2" fill="none"/></svg>
-    </button>
+    <button type="button" id="locate" class="btn secondary locate-btn" hidden>Use my location</button>
+    <p id="locate-status" class="locate-status" role="status"></p>
   </form>
   <nav class="toplinks"><button type="button" id="open-welcome" class="start-btn">Start here</button><a href="/council/">Browse schools by council</a> · <a href="apply.html">How to apply</a> · <a href="faq.html">Questions</a> · <a href="about.html">About &amp; data</a> · <a href="/agents/">For estate agents</a></nav>
 </header>
@@ -108,7 +107,7 @@
       </div>
       <div id="welcome" class="intro">
         <h1 class="intro-title">Find the schools near you, and your chances of a place</h1>
-        <p>This map shows the schools near you, how far a place reached in past years, and how they compare — everything a family needs to make a calm, well-informed choice. To begin, type your postcode in the search box above, or tap the location button to use where you are right now.</p>
+        <p>This map shows the schools near you, how far a place reached in past years, and how they compare — everything a family needs to make a calm, well-informed choice. To begin, type your postcode in the search box above, or press “Use my location” to use where you are right now.</p>
         <h2>Who is Schools in Reach for?</h2>
         <p>Parents and carers choosing a primary or secondary school, and families thinking about moving who want to know which schools a new address could reach. It covers state schools across England, Wales, Scotland and Northern Ireland, with past admissions distances for London councils so far.</p>
         <h2>Why trust Schools in Reach?</h2>
@@ -182,6 +181,7 @@
       <li>postcodes.io for postcode lookups, data.police.uk for crime, and OpenStreetMap via Protomaps for the map</li>
     </ul>
     <p>Chances are our own estimate from past cut-offs, never a promise: your council's admissions booklet is the final word. <a href="/about.html#sources">How the data works, source by source</a>.</p>
+    <footer class="site-footer"><p class="trust-links"><a href="/about.html">About</a> · <a href="/contact/">Contact</a> · <a href="/privacy.html">Privacy</a></p></footer>
   </div>
 </section>
 

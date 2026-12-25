@@ -17,11 +17,15 @@ function setup(key = CONFIG.posthog.key, checkoutUrl = CONFIG.agents.checkoutUrl
   const element = () => ({
     textContent: "", hidden: true, events: {},
     addEventListener(name, fn) { this.events[name] = fn; },
-    setAttribute() {}, removeAttribute(name) { delete this[name]; },
+    setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
+    focus() { this.focused = true; },
   });
   const links = [element(), element()];
   const nodes = Object.fromEntries(["#copy-code", "#copy-status", "#checkout-status", "#embed-code",
-    "#agents-contact", "#agents-contact-link"].map(id => [id, element()]));
+    "#agents-contact", "#agents-contact-link", "#demo-postcode-form", "#demo-postcode-input",
+    "#demo-postcode-error", "#demo-heading", "#demo-postcode"].map(id => [id, element()]));
+  nodes[".demo[data-schools-in-reach]"] = { dataset: { postcode: "E8 1DY" }, querySelector: () => null };
+  nodes["#agents-contact"].hidden = false; // as the page ships
   nodes["#embed-code"].textContent = '<div data-postcode="E8 1DY"></div>';
   const copied = [];
   const context = vm.createContext({
@@ -100,7 +104,7 @@ await test("the contact link, once a mailbox is configured, sends one cta_click 
   assert.deepEqual({ ...clicks[0][2] }, { product: "schoolsinreach-agents", page_type: "agents", offer: "agents-contact" });
   assert.ok(!JSON.stringify(context.window.posthog).includes("example.com"));
 });
-await test("with no mailbox configured the contact line stays hidden and nothing listens on it", () => {
+await test("with no mailbox configured the contact line is hidden and nothing listens on it", () => {
   // Arrange / Act
   const { context, nodes } = setup();
   vm.runInContext(agents, context);
@@ -201,5 +205,66 @@ await test("the map leaves an address without a postcode alone", async () => {
   // Assert
   assert.equal(postcode, "");
   assert.equal(replaced.length, 0);
+});
+await test("postcode form updates the demo before its iframe mounts, without tracking the input", () => {
+  const { context, nodes } = setup();
+  vm.runInContext(agents, context);
+  const form = nodes["#demo-postcode-form"];
+  assert.equal(form.hidden, false);
+  nodes["#demo-postcode-input"].value = " n16 8aa ";
+  let prevented = false;
+  form.events.submit({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(nodes[".demo[data-schools-in-reach]"].dataset.postcode, "N16 8AA");
+  assert.equal(nodes["#demo-heading"].textContent, "Here it is for N16 8AA");
+  assert.equal(nodes["#demo-postcode-input"].value, "N16 8AA");
+  const events = context.window.posthog.filter(call => call[0] === "capture");
+  assert.equal(events.length, 1);
+  assert.equal(events[0][1], "agents_demo_personalised");
+  assert.equal(Object.keys(events[0][2]).length, 0);
+  assert.ok(!JSON.stringify(context.window.posthog).includes("N16"));
+});
+await test("postcode form retargets an existing iframe and preserves its agent and phase", () => {
+  const { context, nodes } = setup();
+  const frame = { src: "https://www.schoolsinreach.com/embed/?postcode=E8+1DY&agent=demo&phase=primary" };
+  nodes[".demo[data-schools-in-reach]"].querySelector = () => frame;
+  vm.runInContext(agents, context);
+  nodes["#demo-postcode-input"].value = "SE13 7JA";
+  nodes["#demo-postcode-form"].events.submit({ preventDefault() {} });
+  const url = new URL(frame.src);
+  assert.equal(url.searchParams.get("postcode"), "SE13 7JA");
+  assert.equal(url.searchParams.get("agent"), "demo");
+  assert.equal(url.searchParams.get("phase"), "primary");
+});
+await test("invalid input keeps the last demo, reports an error and sends no event; correction clears it", () => {
+  const { context, nodes } = setup();
+  vm.runInContext(agents, context);
+  const input = nodes["#demo-postcode-input"];
+  const submit = () => nodes["#demo-postcode-form"].events.submit({ preventDefault() {} });
+  for (const invalid of ["", "London", "N16", "<script>"]) {
+    input.value = invalid;
+    submit();
+    assert.equal(nodes[".demo[data-schools-in-reach]"].dataset.postcode, "E8 1DY");
+    assert.equal(input["aria-invalid"], "true");
+    assert.equal(input.focused, true);
+    assert.match(nodes["#demo-postcode-error"].textContent, /full UK postcode/);
+  }
+  assert.equal(context.window.posthog.filter(call => call[0] === "capture").length, 0);
+  input.value = "E8 1DY";
+  submit();
+  assert.equal(input["aria-invalid"], undefined);
+  assert.equal(nodes["#demo-postcode-error"].textContent, "");
+});
+await test("a personalised outbound link pre-fills the form after its postcode is removed from the page URL", () => {
+  const { context, nodes } = setup("");
+  const replaced = [];
+  context.window.location = { href: "https://www.schoolsinreach.com/agents/?postcode=N16+8AA&utm_source=outbound" };
+  context.window.history = { state: null, replaceState: (_s, _t, url) => replaced.push(url) };
+  vm.runInContext(page, context);
+  vm.runInContext(agents, context);
+  assert.deepEqual(replaced, ["/agents/?utm_source=outbound"]);
+  assert.equal(nodes["#demo-postcode-input"].value, "N16 8AA");
+  assert.equal(nodes["#demo-postcode"].textContent, "N16 8AA");
+  assert.equal(context.window.posthog, undefined);
 });
 console.log(`${count} page analytics tests passed`);

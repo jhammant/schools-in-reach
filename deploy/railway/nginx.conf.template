@@ -6,9 +6,10 @@ server {
   absolute_redirect off;
 
   # School Money lives on its own service (deploy/money/). Old /money/ links on this host go there,
-  # prefix stripped; $1 keeps the rest of the path and $is_args$args keeps any query string.
+  # prefix stripped; $1 keeps the rest of the path and $is_args$args keeps any query string. $1 goes into the
+  # Location header decoded, so it never takes a line break.
   location = /money { return 301 https://money.schoolsinreach.com/$is_args$args; }
-  location ~ ^/money/(.*)$ { return 301 https://money.schoolsinreach.com/$1$is_args$args; }
+  location ~ ^/money/([^\r\n]*)$ { return 301 https://money.schoolsinreach.com/$1$is_args$args; }
 
   # The per-council JSON and GeoJSON files compress very well.
   gzip on;
@@ -30,6 +31,8 @@ server {
   # HTML must never be cached by browsers, or people keep seeing yesterday's page after a deploy.
   location ~* \.html$ { add_header Cache-Control "no-cache, must-revalidate"; }
   location = / { add_header Cache-Control "no-cache, must-revalidate"; try_files /index.html =404; }
+  # /contact/ is a folder; without this, /contact would answer with a redirect instead of the page.
+  location = /contact { add_header Cache-Control "no-cache, must-revalidate"; try_files /contact/index.html =404; }
   location /school/ { add_header Cache-Control "no-cache, must-revalidate"; try_files $uri $uri/ =404; }
   location /council/ { add_header Cache-Control "no-cache, must-revalidate"; try_files $uri $uri/ =404; }
   location / { try_files $uri $uri/ =404; }

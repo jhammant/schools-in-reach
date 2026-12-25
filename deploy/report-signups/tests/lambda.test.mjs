@@ -1,7 +1,7 @@
 // The sign-up endpoint, run against an in-memory store: no AWS needed.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CLOSES_AT, DELETE_AT, cleanEmail, createHandler, createLimiter } from "../lambda.mjs";
+import { CLOSES_AT, DELETE_AT, cleanEmail, connectionOf, createHandler, createLimiter } from "../lambda.mjs";
 
 const SITE = "https://www.schoolsinreach.com";
 const NOV_22 = Date.UTC(2026, 10, 22, 12);
@@ -163,6 +163,55 @@ test("one connection gets five sign-ups in ten minutes, then has to wait", async
   assert.equal(sixth.statusCode, 429);
   assert.equal(otherIp.statusCode, 200);
   assert.equal(store.rows.size, 6);
+});
+
+test("one IPv6 line is one connection, whichever of its addresses it uses", async () => {
+  // Arrange
+  const { store, handler } = setup();
+
+  // Act
+  const answers = [];
+  for (let i = 0; i < 12; i++) {
+    answers.push((await handler(post({ email: `p${i}@example.com` }, { ip: `2001:db8:1:2::${i.toString(16)}` }))).statusCode);
+  }
+  const neighbour = await handler(post({ email: "n@example.com" }, { ip: "2001:db8:1:100::1" }));
+
+  // Assert
+  assert.deepEqual(answers, [...Array(5).fill(200), ...Array(7).fill(429)]);
+  assert.equal(neighbour.statusCode, 200);
+  assert.equal(store.rows.size, 6);
+});
+
+test("a line's other subnets are the same connection", async () => {
+  // Arrange: a home line is usually given a /56, which is 256 subnets
+  const { store, handler } = setup();
+
+  // Act
+  for (let i = 0; i < 256; i++) {
+    await handler(post({ email: `p${i}@example.com` }, { ip: `2001:db8:1:${(0x200 + i).toString(16)}::1` }));
+  }
+
+  // Assert
+  assert.equal(store.rows.size, 5);
+});
+
+test("addresses are matched to their connection however they are written", () => {
+  // Arrange
+  const cases = {
+    "203.0.113.5": "203.0.113.5",
+    "::ffff:203.0.113.5": "203.0.113.5",
+    "2001:db8:1:2:3:4:5:6": "2001:db8:1:0::/56",
+    "2001:0DB8:0001:12ff::9": "2001:db8:1:1200::/56",
+    "2001:db8::9": "2001:db8:0:0::/56",
+    "2001:db8:0:0:1::9": "2001:db8:0:0::/56",
+    "": "",
+  };
+
+  for (const [ip, connection] of Object.entries(cases)) {
+    // Act and assert
+    assert.equal(connectionOf(ip), connection, ip);
+  }
+  assert.equal(connectionOf(undefined), "");
 });
 
 test("the limiter forgets a connection after its window", () => {

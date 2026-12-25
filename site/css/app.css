@@ -60,13 +60,14 @@ button, input, select { font: inherit; color: inherit; }
 
 /* top bar */
 .topbar {
+  flex: none; /* the links can take a second row; squeezed to one, they slid under the map */
   display: flex; align-items: center; gap: 16px; padding: 8px 16px; min-height: 56px;
   background: var(--surface-1); border-bottom: 1px solid var(--border); flex-wrap: wrap;
 }
 .brand { display: flex; align-items: center; gap: 8px; color: var(--text-primary); text-decoration: none; font-weight: 700; font-size: 17px; }
 .brand .logo { width: 22px; height: 22px; color: var(--accent); }
 .beta { font-size: 11px; font-weight: 600; color: var(--text-secondary); background: var(--surface-2); border-radius: 999px; padding: 1px 8px; }
-.search { display: flex; gap: 6px; flex: 1; max-width: 520px; min-width: 240px; }
+.search { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; max-width: 580px; min-width: 340px; }
 .search input {
   flex: 1; min-width: 0; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-0);
 }
@@ -74,8 +75,14 @@ button, input, select { font: inherit; color: inherit; }
   padding: 7px 14px; border-radius: 8px; border: 1px solid var(--text-primary); background: var(--text-primary); color: var(--surface-1); cursor: pointer; font-weight: 600;
 }
 .btn.secondary { background: var(--surface-1); color: var(--text-primary); border-color: var(--border); }
-.icon-btn { display: grid; place-items: center; padding: 6px 9px !important; background: var(--surface-1) !important; color: var(--text-primary) !important; border-color: var(--border) !important; }
-.icon-btn svg { width: 18px; height: 18px; }
+/* "Use my location" (locate.js), beside every field that takes a home postcode. */
+.locate-btn, .search .locate-btn {
+  min-height: 44px; white-space: nowrap; background: var(--surface-1); color: var(--text-primary); border-color: var(--border);
+}
+.locate-status { flex: 1 1 100%; margin: 0; font-size: 13px; }
+.locate-status:empty { position: absolute; } /* takes no room, but a screen reader still knows it is there */
+.locate-btn[aria-disabled="true"] { color: var(--text-secondary); cursor: default; }
+.locate-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .toplinks { margin-left: auto; font-size: 13px; }
 
 /* layout */
@@ -281,6 +288,7 @@ svg.chart text { fill: var(--text-muted); font-size: 10px; }
   .brand { font-size: 15px; gap: 6px; }
   .beta { display: none; }
   .search { min-width: 0; flex: 1 1 100%; order: 3; }
+  .search .locate-btn { flex: 1 1 100%; }
   .search button { padding: 7px 10px; }
   .toplinks { font-size: 12px; margin-left: auto; }
   .toplinks .start-btn { padding: 3px 10px; margin-right: 8px; }
@@ -342,8 +350,15 @@ svg.chart text { fill: var(--text-muted); font-size: 10px; }
 .home-about li { margin: 3px 0; }
 .home-about-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
 @media (min-width: 861px) {
+  body.home .topbar { padding-block: 5px; } /* with the 44px buttons, still the 56px that .layout leaves for it */
   body.home .layout { flex: none; height: calc(100vh - 56px); height: calc(100dvh - 56px); }
+}
+@media (max-width: 1320px) {
+  body.home .beta { display: none; } /* makes room for "Use my location" on one line */
 }
 @media (max-width: 860px) {
   .home-about-cols { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* About, Contact and Privacy: the last line of every hand-written page. */
+.site-footer { border-top: 1px solid var(--border); margin-top: 32px; padding-top: 6px; font-size: 13px; }

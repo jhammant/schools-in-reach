@@ -13,6 +13,7 @@ import { initAds } from "./ads.js";
 import { initAnalytics, track } from "./analytics.js";
 import { initWelcome } from "./welcome.js";
 import { initHelpMe } from "./helpme.js";
+import { UK_NATIONS, wireLocate, dropLocation, nearestPostcode, savedHome, rememberHome } from "./locate.js";
 import { CONFIG } from "./config.js";
 import { createReportOffer } from "./report-offer.js";
 
@@ -22,6 +23,11 @@ let listScroll = 0;
 
 function status(html) {
   $("#search-status").innerHTML = html;
+}
+
+/** What went wrong with "Use my location", under the search box: the status line is a map's height away on a phone. */
+function sayLocate(text) {
+  $("#locate-status").textContent = text;
 }
 
 /** Move to a hash, adding a history entry so the browser Back button walks back through the site. */
@@ -186,25 +192,21 @@ async function lookupPostcode(raw) {
 }
 
 async function applyHome(home, { pan = true } = {}) {
-  const UK = ["England", "Wales", "Scotland", "Northern Ireland"];
-  if (home.country && !UK.includes(home.country)) {
+  if (home.country && !UK_NATIONS.includes(home.country)) {
     if (pan) mapApi.panTo(home.lat, home.lon, 12);
     setHome(null);
     mapApi.setHome(null);
-    store.set("home", null);
+    rememberHome(null);
     status(`<strong>${esc(home.label)}</strong> is in ${esc(home.country)}. Schools in Reach covers England, Wales, Scotland and Northern Ireland.`);
     return;
   }
   setHome(home);
-  store.set("home", home);
+  rememberHome(home);
   mapApi.setHome(home, async (pos) => {
-    let extra = { label: "your pin" };
-    try {
-      const r = await fetch(`https://api.postcodes.io/postcodes?lon=${pos.lon}&lat=${pos.lat}&limit=1`);
-      const j = await r.json();
-      const hit = j.result?.[0];
-      if (hit) extra = { label: `pin near ${hit.postcode}`, district: hit.admin_district, districtCode: hit.codes?.admin_district, country: hit.country };
-    } catch { /* keep generic label */ }
+    const hit = await nearestPostcode(pos);
+    const extra = hit
+      ? { label: `pin near ${hit.postcode}`, district: hit.admin_district, districtCode: hit.codes?.admin_district, country: hit.country }
+      : { label: "your pin" };
     applyHome({ ...pos, ...extra, precision: "pin" }, { pan: false });
   });
   if (pan) mapApi.panTo(home.lat, home.lon, 14);
@@ -225,6 +227,8 @@ async function applyHome(home, { pan = true } = {}) {
 async function applyPostcode(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return false;
+  dropLocation();
+  sayLocate("");
   status("Looking up postcode…");
   try {
     const home = await lookupPostcode(raw);
@@ -382,46 +386,12 @@ async function main() {
     applyPostcode($("#postcode").value);
   });
 
-  async function reverseGeocode(point) {
-    let extra = { label: "your location" };
-    try {
-      const r = await fetch(`https://api.postcodes.io/postcodes?lon=${point.lon}&lat=${point.lat}&limit=1`);
-      const j = await r.json();
-      const hit = j.result?.[0];
-      if (hit) extra = { label: "your location", district: hit.admin_district, districtCode: hit.codes?.admin_district, country: hit.country };
-    } catch { /* distances still work without the council */ }
-    return extra;
-  }
-
-  /** Ask the browser for the device location. Resolves true once a home is set. Gentle mode doesn't nag on refusal. */
-  async function locateFromBrowser(gentle = false) {
-    if (!navigator.geolocation) {
-      if (!gentle) status("Your browser can't share its location, so please type a postcode instead.");
-      return false;
-    }
-    if (!gentle) status("Finding your location…");
-    return new Promise((resolve) => {
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const point = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-          const extra = await reverseGeocode(point);
-          await applyHome({ ...point, ...extra, precision: "pin" });
-          resolve(true);
-        },
-        () => {
-          if (gentle) store.set("geoAsked", true);
-          else status("Location permission was declined — that's fine, you can type a postcode instead.");
-          resolve(false);
-        },
-        { enableHighAccuracy: true, timeout: 8000 },
-      );
-    });
-  }
-
   /** No precise location: start near the visitor's IP if it's in England, else London. */
   async function startNearIp() {
+    const before = state.home;
     try {
       const j = await (await fetch("https://ipwho.is/")).json();
+      if (state.home !== before) return; // a postcode or location arrived first: don't move the map off it
       const lat = j.latitude, lon = j.longitude;
       if (j.success !== false && typeof lat === "number" && typeof lon === "number" && lat > 49.9 && lat < 55.9 && lon > -6 && lon < 2) {
         mapApi.panTo(lat, lon, 13);
@@ -429,23 +399,19 @@ async function main() {
         return;
       }
     } catch { /* fall through to London */ }
+    if (state.home !== before) return;
     mapApi.panTo(51.5074, -0.1278, 12);
     status("Type your postcode to see schools near you.");
   }
 
-  $("#locate").addEventListener("click", () => locateFromBrowser());
+  wireLocate($("#locate"), { input: $("#postcode"), say: sayLocate, use: applyHome });
 
   // Callbacks for the welcome screen and the "Help me!" guide.
-  initHelpMe({ selectSchool, applyPostcode });
-  const useMyLocation = async () => {
-    const ok = await locateFromBrowser(false);
-    if (!ok) store.set("geoAsked", true);
-    return ok;
-  };
-  const openWelcome = initWelcome({ applyPostcode, useMyLocation, explore: () => startNearIp() });
+  initHelpMe({ selectSchool, applyPostcode, applyHome });
+  const openWelcome = initWelcome({ applyPostcode, applyHome, explore: () => startNearIp() });
 
   const params = new URLSearchParams(location.hash.slice(1));
-  const saved = store.get("home", null);
+  const saved = savedHome();
   if (typedEarly) {
     // A search submitted before the page was ready (see takePostcodeFromAddress).
     $("#postcode").value = typedEarly;
@@ -457,9 +423,8 @@ async function main() {
     // First visit: show the welcome screen; the location prompt waits until they choose.
     openWelcome();
     loadForView();
-  } else if (!params.get("school") && !store.get("geoAsked")) {
-    status("We'll use your location to show nearby schools. You can type a postcode instead at any time.");
-    if (!(await locateFromBrowser(true))) await startNearIp();
+  } else if (!params.get("school")) {
+    await startNearIp();
     loadForView();
   } else {
     loadForView();

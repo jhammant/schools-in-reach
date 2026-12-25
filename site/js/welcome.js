@@ -1,5 +1,6 @@
 import { hasClosed } from "./deadlines.js";
 import { store } from "./util.js";
+import { wireLocate, dropLocation } from "./locate.js";
 
 const fmtDate = (d) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
@@ -41,7 +42,7 @@ const ICON_PIN = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7
 const ICON_CHANCE = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="10" stroke-dasharray="2 3"/></svg>`;
 const ICON_PLAN = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 9l2 2 3-3M8 15l2 2 3-3"/></svg>`;
 
-export function initWelcome({ applyPostcode, useMyLocation, explore }) {
+export function initWelcome({ applyPostcode, applyHome, explore }) {
   const d = nextDeadline(new Date());
   const deadlineText = d.phase === "secondary"
     ? `Applying for September ${d.entryYear}? Secondary deadline: ${fmtDate(d.date)}`
@@ -77,9 +78,9 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
         <input id="welcome-postcode" inputmode="text" placeholder="Enter a postcode, for example E8 1DY" autocapitalize="characters">
         <button type="submit" class="welcome-primary">Show schools near me</button>
       </form>
-      <p class="welcome-error" data-role="error" role="alert" hidden></p>
+      <p class="welcome-error" data-role="error" role="status"></p>
       <div class="welcome-alt">
-        <button type="button" class="btn secondary" data-action="locate">📍 Use my location</button>
+        <button type="button" class="btn secondary locate-btn" data-action="locate">📍 Use my location</button>
         <button type="button" class="btn secondary" data-action="explore">Just explore the map</button>
       </div>
       <div class="welcome-steps">
@@ -125,7 +126,7 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
   }
 
   phaseRadios.forEach((r) => r.addEventListener("change", () => {
-    errorEl.hidden = true;
+    showError("");
     wrap.querySelector(".welcome-phase").classList.remove("needs-answer");
     applyPhase(r.value);
   }));
@@ -136,7 +137,6 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
 
   function showError(msg) {
     errorEl.textContent = msg;
-    errorEl.hidden = false;
   }
 
   // A history entry per overlay, so the Back button (or a phone's back gesture) closes it.
@@ -155,6 +155,7 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
 
   function close({ fromPop = false, keepHistory = false } = {}) {
     if (wrap.hidden) return;
+    dropLocation();
     wrap.hidden = true;
     document.body.classList.remove("welcome-open");
     store.set("welcomed", true);
@@ -171,23 +172,23 @@ export function initWelcome({ applyPostcode, useMyLocation, explore }) {
     if (!phaseChosen()) return;
     const value = postcode.value.trim();
     if (!value) { showError("Type a postcode first."); return; }
-    errorEl.hidden = true;
+    showError("");
     const ok = await applyPostcode(value);
     if (ok) close();
     else showError("We couldn't find that postcode. Check it and try again.");
   });
 
-  wrap.querySelector('[data-action="locate"]').addEventListener("click", async () => {
-    if (!phaseChosen()) return;
-    errorEl.hidden = true;
-    const ok = await useMyLocation();
-    if (ok) close();
-    else showError("That's fine — you can type a postcode or explore the map instead.");
+  wireLocate(wrap.querySelector('[data-action="locate"]'), {
+    input: postcode,
+    ready: phaseChosen,
+    say: showError,
+    use: async (home) => { await applyHome(home); close(); },
   });
 
   wrap.querySelector('[data-action="explore"]').addEventListener("click", async () => {
     if (!phaseChosen()) return;
-    errorEl.hidden = true;
+    showError("");
+    dropLocation();
     await explore();
     close();
   });

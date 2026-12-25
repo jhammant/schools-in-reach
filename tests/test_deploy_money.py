@@ -843,7 +843,7 @@ class NginxHeadersTest(unittest.TestCase):
         rules = {pattern: body for pattern, body in blocks}
         # Act
         index_rule = rules.get("^/(council|constituency|trust)/(\\d+)/?$", "")
-        area_rule = rules.get("^/(council|constituency|trust)/([^/]+)/(\\d+)/?$", "")
+        area_rule = rules.get("^/(council|constituency|trust)/([^/\\r\\n]+)/(\\d+)/?$", "")
         # Assert: a missing numbered page goes to its list's first page, an existing one is served, headers still sent
         self.assertIn("if (!-e $request_filename) { return 301 /$1/$is_args$args; }", index_rule)
         self.assertIn("if (!-e $request_filename) { return 301 /$1/$2/$is_args$args; }", area_rule)

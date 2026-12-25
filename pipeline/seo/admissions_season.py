@@ -17,7 +17,7 @@ A date only appears where it is true for that page:
   secondary schools that admit at Year 7 (lowest age 11), not middle, upper or 14-19 schools.
 - Council pages cover every school in an English council, so they carry both phases' dates.
 """
-from datetime import date
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -56,7 +56,8 @@ def load(path=DATA_PATH):
         if not any(str(s.get("url", "")).startswith("https://") and s.get("quote") for s in event.get("sources", [])):
             raise ValueError(f"Admissions season event {key} has no source")
         events.append({"key": key, "phase": event["phase"], "from": start, "date": day})
-    return {"nation": doc["nation"], "entry_year": doc["entry_year"], "events": sorted(events, key=lambda e: e["date"])}
+    in_pages_from = date.fromisoformat(str(doc.get("in_pages_from")))  # ValueError when missing or malformed
+    return {"nation": doc["nation"], "entry_year": doc["entry_year"], "in_pages_from": in_pages_from, "events": sorted(events, key=lambda e: e["date"])}
 
 
 def active(season, today, phases=("Primary", "Secondary")):
@@ -64,6 +65,15 @@ def active(season, today, phases=("Primary", "Secondary")):
     if not season:
         return []
     return [e for e in season["events"] if e["phase"] in phases and e["from"] <= today <= e["date"]]
+
+
+def wording_date(season, today, phases=("Primary", "Secondary")):
+    """The ISO day the wording these phases' pages show on this date last changed; "" when they show none.
+    An event's wording arrives on its "from" date and goes the day after its own date."""
+    if not active(season, today, phases):
+        return ""
+    changes = [day for e in season["events"] if e["phase"] in phases for day in (e["from"], e["date"] + timedelta(days=1)) if day <= today]
+    return max(season["in_pages_from"], *changes).isoformat()
 
 
 def school_phase(school, phase_label, nation, season):
