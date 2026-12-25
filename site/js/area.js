@@ -137,8 +137,10 @@ async function renderProfile(lsoa, pois, transport, nurseryList) {
 async function fetchCrime(home) {
   const key = `${home.lat.toFixed(4)},${home.lon.toFixed(4)}`;
   if (layers._crimeKey === key) return layers._crimeData;
+  // A browser's position goes out rounded to about a hundred metres: plenty for "within a mile".
+  const places = home.located ? 3 : 5;
   const [crimes, updated] = await Promise.all([
-    fetch(`https://data.police.uk/api/crimes-street/all-crime?lat=${home.lat.toFixed(5)}&lng=${home.lon.toFixed(5)}`).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+    fetch("https://data.police.uk/api/crimes-street/all-crime", { method: "POST", body: new URLSearchParams({ lat: home.lat.toFixed(places), lng: home.lon.toFixed(places) }) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
     fetch("https://data.police.uk/api/crime-last-updated").then((r) => (r.ok ? r.json() : null)).catch(() => null),
   ]);
   layers._crimeKey = key;

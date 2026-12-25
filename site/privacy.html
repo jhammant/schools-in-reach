@@ -57,9 +57,10 @@
   <ul>
     <li><strong>Your shortlist</strong> — the schools you've starred.</li>
     <li><strong>Your plan</strong> — anything you put in the "My plan" page.</li>
-    <li><strong>Your last search</strong> — so the map opens where you left off.</li>
+    <li><strong>Your last search</strong> — the postcode you typed or where you dragged the pin, so the map opens where you left off.</li>
     <li><strong>Small choices</strong> — such as primary or secondary, and that you've seen the welcome screen.</li>
   </ul>
+  <p id="use-my-location">If you press “Use my location”, your browser tells the page where you are, once, so that it can put your pin there or name your council; we round it to about ten metres, we don't save it, count it or put it in our log, and the only others told are the services in the table below.</p>
   <p>You can clear all of it at any time by clearing this site's data in your browser.</p>
 
   <h2>What our server records</h2>
@@ -71,8 +72,8 @@
     <thead><tr><th>What you do</th><th>Who we ask</th><th>What they see</th></tr></thead>
     <tbody>
       <tr><td>Search a postcode, use your location or move the pin</td><td>postcodes.io (ONS Postcode Directory)</td><td>The postcode you typed, or the coordinates of the pin, to match one to the other</td></tr>
-      <tr><td>Explore without a postcode, or decline precise location</td><td>ipwho.is</td><td>Your internet connection's rough location, to make a broad guess at where you are</td></tr>
-      <tr><td>Open the Area tab</td><td>data.police.uk</td><td>The coordinates of your pin, to fetch local crime figures</td></tr>
+      <tr><td>Explore the map without a postcode</td><td>ipwho.is</td><td>Your internet connection's rough location, to make a broad guess at where you are</td></tr>
+      <tr><td>Open the Area tab</td><td>data.police.uk</td><td>The coordinates of your pin, to fetch local crime figures; rounded to about a hundred metres if you used your location</td></tr>
       <tr><td>View the map</td><td>Our own tile server</td><td>Which parts of the map you look at; the basic map comes from us, not from a map company</td></tr>
       <tr><td>Turn on a flood, noise or air quality layer in the Area tab</td><td>Environment Agency and Defra map services; Defra's air quality maps are hosted by Ricardo</td><td>The part of the map on your screen, each time you move it, until you turn the layer off</td></tr>
       <tr><td>Open the map</td><td>cdnjs (Cloudflare) and jsDelivr</td><td>That your browser fetched the software that draws the map</td></tr>
@@ -80,7 +81,7 @@
       <tr><td>Open the map, the About page or a school page that shows applications, offers or last distances</td><td>Google AdSense</td><td>The page you are on, to choose a non-personalised advert; Google also uses cookies or similar storage, as explained below</td></tr>
     </tbody>
   </table>
-  <p>If you explore without a postcode, or decline precise location, we make a rough guess from your internet connection using ipwho.is. It's approximate — not your exact address.</p>
+  <p>If you explore the map without a postcode, we make a rough guess from your internet connection using ipwho.is. It's approximate — not your exact address.</p>
 
   <h2>Advertising and analytics</h2>
   <p>This site counts page views with PostHog, set to run without cookies and without storing anything on your device; it records the page you opened, which of a few buttons you pressed (such as starting an estate-agent trial or emailing us about one), and coarse things such as the council area and school phase, never your postcode, your coordinates, your child's details or anything that identifies you.</p>

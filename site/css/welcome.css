@@ -53,6 +53,7 @@ body.welcome-open, body.helpme-open { overflow: hidden; }
 }
 .welcome-primary:hover { filter: brightness(1.06); }
 .welcome-error { color: var(--critical); text-align: center; margin: 6px 0 0; font-size: 13px; }
+.welcome-alt .btn { min-height: 44px; }
 .welcome-alt { display: flex; gap: 8px; justify-content: center; margin: 12px 0 20px; flex-wrap: wrap; }
 
 .welcome-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 18px; }

@@ -3,6 +3,7 @@ import { state, on, matchesPhase, admissionsFor, laForDistrict, isFaithSchool, l
 import { chanceModel, chanceAt, RULE_CAVEATS } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
 import { hasClosed } from "./deadlines.js";
+import { wireLocate, dropLocation } from "./locate.js";
 
 const fmtDate = (d) => d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const fmtDateShort = (d) => d.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
@@ -13,7 +14,7 @@ function nextWorkingDay(d) {
   return x;
 }
 
-export function initHelpMe({ selectSchool, applyPostcode }) {
+export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
   const thisYear = new Date().getFullYear();
   let step = 0;
   let entry = null; // { phase, entryYear, applyFrom, deadline, offerDay }
@@ -116,7 +117,8 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
         <input id="helpme-postcode" placeholder="Postcode, e.g. E8 1DY" autocapitalize="characters" inputmode="text" aria-label="Postcode">
         <button type="submit">Find schools</button>
       </form>
-      <p class="helpme-msg" id="helpme-msg" role="status" hidden></p>
+      <p class="helpme-msg" id="helpme-msg" role="status"></p>
+      <p><button type="button" class="btn secondary locate-btn" id="helpme-locate">Use my location</button></p>
       ${h ? `<p><button type="button" class="btn secondary" id="helpme-use-pin">Use the pin I already set</button></p>` : ""}`;
   }
 
@@ -258,12 +260,19 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
       form.addEventListener("submit", async (e) => {
         e.preventDefault();
         const value = $("#helpme-postcode", body).value.trim();
-        if (!value) { msg.textContent = "Type a postcode first."; msg.hidden = false; return; }
-        msg.hidden = false;
+        if (!value) { msg.textContent = "Type a postcode first."; return; }
         msg.textContent = "Looking it up…";
         const ok = await applyPostcode(value);
-        if (ok) { msg.hidden = true; step = 1; render(); }
+        if (ok) { step = 1; render(); }
         else { msg.textContent = "We couldn't find that postcode. Check it and try again."; }
+      });
+      wireLocate($("#helpme-locate", body), {
+        input: $("#helpme-postcode", body),
+        say: (text) => { msg.textContent = text; },
+        use: async (home) => {
+          await applyHome(home);
+          if (step === 0) { step = 1; render(); }
+        },
       });
       const usePin = $("#helpme-use-pin", body);
       if (usePin) usePin.addEventListener("click", () => { step = 1; render(); });
@@ -312,6 +321,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
   }
 
   function render() {
+    dropLocation();
     body.innerHTML = RENDERERS[step]();
     bar.style.width = `${((step + 1) / 6) * 100}%`;
     label.textContent = `Step ${step + 1} of 6`;
@@ -339,6 +349,7 @@ export function initHelpMe({ selectSchool, applyPostcode }) {
 
   function closeGuide({ fromPop = false, keepHistory = false } = {}) {
     if (!sheet.classList.contains("open")) return;
+    dropLocation();
     sheet.classList.remove("open");
     backdrop.hidden = true;
     document.body.classList.remove("helpme-open");

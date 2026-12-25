@@ -454,6 +454,21 @@ class WhoRunsItTest(unittest.TestCase):
         for place in ("school's own page", "on the home page before the page has finished loading", "our page for estate agents", "our widget on an estate agent's site"):
             self.assertIn(place, section)
 
+    def test_privacy_page_says_what_use_my_location_does(self):
+        # Arrange
+        scripts = "".join(p.read_text(encoding="utf-8") for p in (SITE / "js").glob("*.js"))
+
+        # Act
+        sentence = re.search(r'<p id="use-my-location">(.*?)</p>', self.read("privacy.html"))
+
+        # Assert: true of the scripts (a press asks once, and the position is never saved), and said only once.
+        self.assertIsNotNone(sentence)
+        self.assertIn("once", sentence.group(1))
+        self.assertIn("we don't save it", sentence.group(1))
+        self.assertEqual(scripts.count(".getCurrentPosition("), 1)
+        self.assertNotIn("watchPosition", scripts)
+        self.assertNotIn("decline precise location", self.read("privacy.html"))
+
     def test_privacy_page_says_map_layers_show_others_where_you_look(self):
         # Arrange / Act
         text = Body(SITE / "privacy.html").plain()

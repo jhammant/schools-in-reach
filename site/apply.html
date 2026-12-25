@@ -109,7 +109,8 @@
     <li>
       <h2>Work out which council you apply to</h2>
       <p>It's the council you live in, the one you pay council tax to. Not the council the school is in, and not the school itself. If you've just moved, it's where you'll be living when the council checks.</p>
-      <p id="council-line" class="muted-note"></p>
+      <p id="council-line" class="muted-note" role="status"></p>
+      <p class="noprint"><button type="button" class="btn secondary locate-btn" id="council-locate" hidden>Use my location</button></p>
     </li>
 
     <li>
@@ -181,7 +182,8 @@
 <script type="module">
   import { hasClosed, showByDate } from "./js/deadlines.js";
   import { SITE, store, esc } from "./js/util.js";
-  import { load } from "./js/state.js";
+  import { state, load, loadLaIndex, laForDistrict } from "./js/state.js";
+  import { wireLocate, savedHome } from "./js/locate.js";
 
   showByDate();
 
@@ -190,7 +192,7 @@
    * the parts that are specific to this family: their council, their schools, and which
    * of those sit in another council's area.
    */
-  const home = store.get("home", null);
+  const saved = savedHome();
   const plan = store.get("plan", []).map(Number).filter(Number.isFinite);
   const planLa = store.get("planLa", {});
   const phase = store.get("phase", "secondary");
@@ -211,26 +213,26 @@
     ? `You're looking at ${dates.label} places. The deadline was ${deadline}, so your application will be late: apply now through your council, and see the box at the top of this page. Offers come on ${dates.offerDay}.`
     : `You're looking at ${dates.label} places, so your deadline is ${deadline} and offers come on ${dates.offerDay}.`;
 
-  async function laIndex() {
-    const parts = await Promise.all([
-      load("england/las.json"), load("uk/wales_las.json"), load("uk/scotland_las.json"), load("uk/northern_ireland_las.json"),
-    ]);
-    const byCode = new Map();
-    parts.forEach((p) => (p?.las || []).forEach((la) => byCode.set(String(la.la_code), la)));
-    return byCode;
-  }
+  // A newer look-up, or a sentence instead of one, takes back what an earlier one said about applying.
+  let turn = 0;
+  const startAgain = () => { yours.hidden = true; return ++turn; };
 
-  async function fill() {
-    if (!home?.lat) {
-      councilLine.textContent = "Search your postcode on the map and this page will name your council for you.";
-      return;
-    }
-    const byCode = await laIndex();
-    const homeCouncil = home.district || null;
-    councilLine.innerHTML = homeCouncil
-      ? `You searched <strong>${esc(home.label || home.postcode || "your postcode")}</strong>, which is in <strong>${esc(homeCouncil)}</strong>. That's the council you apply to.`
+  async function fill(home) {
+    const mine = startAgain();
+    await loadLaIndex();
+    if (mine !== turn) return;
+    const byCode = state.laByCode;
+    // The council that runs admissions: in a county that is the county council, not the district.
+    const homeCouncil = laForDistrict(home.districtCode)?.name || home.district || null;
+    const abroad = home.country && home.country !== "England" ? `This page is about England: ${esc(home.country)} has its own dates and forms.` : "";
+    councilLine.innerHTML = home.located
+      ? `You are in <strong>${esc(abroad ? home.country : homeCouncil)}</strong> now. ${abroad || "If that's where you live, it's the council you apply to."}`
+      : homeCouncil
+      ? `You searched <strong>${esc(home.label || home.postcode || "your postcode")}</strong>, which is in <strong>${esc(homeCouncil)}</strong>. ${abroad || "That's the council you apply to."}`
       : "";
 
+    // The box above would push the answer off the screen just to say there is no plan yet.
+    if (home.located && (abroad || !plan.length)) return;
     if (!plan.length) {
       yoursBody.innerHTML = `<p>You haven't ranked any schools yet. Open <strong>My plan</strong> on the map to put your choices in order, and they'll appear here ready to copy onto the form.</p>`;
       yours.hidden = false;
@@ -240,6 +242,7 @@
     // Names live in the per-council school files, so load only the councils this plan uses.
     const codes = [...new Set(plan.map((urn) => planLa[urn]).filter(Boolean))];
     const files = await Promise.all(codes.map((c) => load(`la/${c}/schools.json`).then((d) => [c, d])));
+    if (mine !== turn) return;
     const byUrn = new Map();
     files.forEach(([code, d]) => ((d?.schools) || []).forEach((s) => byUrn.set(Number(s.urn), { ...s, _la: code })));
 
@@ -269,9 +272,17 @@
     yours.hidden = false;
   }
 
-  fill().catch(() => {
+  const askForPostcode = () => {
     councilLine.textContent = "Search your postcode on the map and this page will name your council for you.";
-  });
+    wireLocate(document.getElementById("council-locate"), {
+      council: true,
+      instead: "search your postcode on the map instead",
+      say: (text) => { startAgain(); councilLine.textContent = text; },
+      use: fill,
+    });
+  };
+  if (saved?.lat) fill(saved).catch(askForPostcode);
+  else askForPostcode();
 </script>
 <script type="module" src="js/page-analytics.js"></script>
 </body>
