@@ -52,8 +52,9 @@ year. `site/js/admissions.js` turns those into a chance curve:
 - a distance is scored against the weighted samples, so 3 of 4 recent years reaching you
   reads as roughly a 75% chance;
 - years where everyone was offered a place count as unlimited reach;
-- schools whose "cut-off" exceeds 3 miles are treated as open access, not painted as
-  catchment;
+- a distance over 3 miles is a real limit, unless the record says everyone was offered a
+  place; the map still draws no further than 3 miles;
+- a distance over 50 miles can't be a distance to a school and counts as unlimited reach;
 - schools that select by test, measure from a nodal point, or use a catchment boundary
   are flagged instead of scored, because a straight-line distance would mislead.
 

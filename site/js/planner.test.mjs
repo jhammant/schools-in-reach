@@ -513,6 +513,28 @@ test("a change of scenario in another tab refreshes the offer and timeline", asy
   assert.match(find("#plan-timeline").innerHTML, /Most likely: your 1st choice, School 7/);
 });
 
+for (const [home, latest, words] of [
+  [6, { max_distance: 5.386 }, /under 1%/],
+  [4, { max_distance: 5.386 }, /99%\+/],
+  [6, { max_distance: 5.386, all_offered: true }, /99%\+/],
+  [6, { max_distance: 350 }, /99%\+/],
+]) {
+  test(`a home ${home} miles away and ${JSON.stringify(latest)} read ${words}`, async (t) => {
+    // Arrange
+    const { reachPill } = await import("./admissions.js");
+    const { view, tab } = await savedPlan(t, [3]);
+    const rec = state.laData.get("900").admissions.primary[3];
+    rec.years = { 2026: latest };
+    state.byUrn.get(3)._dist = home;
+    // Act
+    tab.click();
+    const pages = [view.markup, reachPill(rec, home)];
+    // Assert
+    assert.match(view.markup, words);
+    assert.deepEqual(pages.map((html) => html.includes("99%+")), Array(2).fill(!/under/.test(words)));
+  });
+}
+
 test("a sibling tick gives no number where the school has no figures", async (t) => {
   // Arrange
   const words = "No distance figures here. Siblings usually come early in the order; the school's policy says how.";
