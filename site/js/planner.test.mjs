@@ -535,6 +535,55 @@ for (const [home, latest, words] of [
   });
 }
 
+for (const [name, change, sees, never] of [
+  ["whose council lists siblings", (rec) => { rec.criteria = [{ label: "Children with siblings at the school", total: 9 }]; }, /95% · sibling/, /if siblings come first/],
+  ["without a published order", () => {}, /95% · sibling.*if siblings come first here/s, /can depend on faith/],
+  ["with faith places", (rec) => { rec.allocation = "faith_then_distance"; }, /can depend on faith/, /95%/],
+  ["with open places for siblings", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Open: Children with siblings at the school", total: 9 }]; }, /95% · sibling/, /if siblings come first/],
+  ["where siblings need proof of faith", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Sibling With C R P", total: 9 }]; }, /can depend on faith/, /95%/],
+  ["that selects by test", (rec) => { rec.allocation = "selective"; }, /entrance test|Selects/i, /can depend on faith|95%/],
+  ["with a list only for faith siblings", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Baptised Catholic with sibling", total: 9 }]; }, /can depend on faith/, /95%/],
+]) {
+  test(`a sibling tick at a school ${name}`, async (t) => {
+    // Arrange
+    const { view, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+    change(state.laData.get("900").admissions.primary[3].years[2026]);
+    // Act
+    tab.click();
+    // Assert
+    assert.match(view.markup, sees);
+    assert.doesNotMatch(view.markup, never);
+  });
+}
+
+test("a church school's chance rests on the places open to everyone", async () => {
+  // Arrange
+  const { chanceModel, chanceAt, reachStatus } = await import("./admissions.js");
+  const model = (max_distance, band) => chanceModel({ years: { 2026: { max_distance } } }, band);
+  // Act
+  const church = model({ "Church of England": 2, "Other Christian": 1.8, Community: 0.4 });
+  const catholic = model({ Catholic: 4, "Non-Catholic": 0.4 });
+  assert.equal(chanceAt(model({ Catholic: 2, Anglican: 1.8, Quaker: 1.8, Open: 0.4 }), 1), 0);
+  const onlyFaith = model({ "Faith A": 2, "Faith B": 0.4 });
+  const bands = model({ A: 2, B: 0.4 });
+  const mixed = { years: { 2025: { max_distance: { "C of E": 2 } }, 2026: { max_distance: { Faith: 2, Open: 0.4 } } } };
+  const blank = { years: { 2026: { max_distance: { Faith: 2, Open: null } } } };
+  // Assert
+  assert.deepEqual([church, catholic, onlyFaith, bands].map((m) => chanceAt(m, 1)), [0, 0, 0.5, 0.5]);
+  assert.deepEqual([church, catholic, onlyFaith, bands].map((m) => m.basis),
+    ["for places open to everyone", "for places open to everyone", "", ""]);
+  assert.equal(chanceAt(chanceModel(mixed), 1), 0);
+  assert.equal(chanceModel(blank).kind, "unknown");
+  assert.match(reachStatus(blank, 1).label, /for places open to everyone/);
+  // A year for everybody still counts at a school that splits its places in another year.
+  const split = { Catholic: 2, "Non-Catholic": 0.4 };
+  const roomForAll = { years: { 2025: { all_offered: true }, 2026: { max_distance: split } } };
+  const laterOne = { years: { 2025: { max_distance: split }, 2026: { max_distance: 2 } } };
+  assert.deepEqual([roomForAll, laterOne].map((rec) => chanceAt(chanceModel(rec), 1).toFixed(2)), ["0.43", "0.57"]);
+  assert.equal(chanceAt(model({ 1: 2, 2: 0.4 }), 1), 0.5);
+  assert.deepEqual([mixed, blank].map((rec) => reachStatus(rec, 1).status), ["out", "unknown"]);
+});
+
 test("a sibling tick gives no number where the school has no figures", async (t) => {
   // Arrange
   const words = "No distance figures here. Siblings usually come early in the order; the school's policy says how.";
