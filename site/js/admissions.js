@@ -71,6 +71,20 @@ export function groupsForBand(y, band) {
   return band ? groupsOf(y).filter((g) => g === band || g === `Band ${band}`) : groupsOf(y);
 }
 
+// Some church schools publish places for faith families and places open to everyone. Only the
+// second kind says anything about a family whose faith we don't know.
+const NON_FAITH = /non[- ]?(catholic|faith|church)/gi;
+const isFaithGroup = (g) => /faith|church|christian|c ?of ?e\b|anglican|catholic|methodist|baptist|orthodox|parish|deanery|jewish|muslim|islam|hindu|sikh|foundation/i.test(String(g).replace(NON_FAITH, ""));
+const isOpenGroup = (g) => !isFaithGroup(g) && (/\bopen\b|communit/i.test(g) || String(g).search(NON_FAITH) >= 0);
+const splitByFaith = (rec) => Object.values(rec?.years || {}).some((y) => groupsOf(y).some(isOpenGroup) && groupsOf(y).some(isFaithGroup));
+
+/** The groups that count for a family we know nothing about: at a school split by faith, the open ones, or in a year without them all but the faith places. */
+export function countedGroups(rec, y) {
+  const groups = groupsOf(y);
+  if (!splitByFaith(rec)) return groups;
+  return groups.some(isOpenGroup) ? groups.filter(isOpenGroup) : groups.filter((g) => !isFaithGroup(g));
+}
+
 export function chanceModel(rec, band = null) {
   const ys = years(rec);
   if (!ys.length) return null;
@@ -89,7 +103,7 @@ export function chanceModel(rec, band = null) {
     }
     const d = distances(y);
     const open = allOffered(y);
-    const cutoffs = groupsForBand(y, band)
+    const cutoffs = (band ? groupsForBand(y, band) : countedGroups(rec, y))
       .map((g) => (open.includes(g) || d[g] > ABSURD_MILES ? Infinity : d[g]))
       .filter((v) => v != null);
     cutoffs.forEach((cutoff) => points.push({ yr, cutoff, w: w / cutoffs.length }));
@@ -104,7 +118,9 @@ export function chanceModel(rec, band = null) {
   // A chance without a figure from the latest offer day names the years it rests on.
   const known = [...new Set(points.map((p) => p.yr))];
   const [first, last] = [known[0], known.at(-1)];
-  const basis = last === latest ? "" : `from ${known.length > 2 ? `${first} to ${last}` : known.join(" and ")} offers`;
+  const from = last === latest ? "" : `from ${known.length > 2 ? `${first} to ${last}` : known.join(" and ")} offers`;
+  const open = !band && splitByFaith(rec);
+  const basis = [from, open && "for places open to everyone"].filter(Boolean).join(", ");
   return { kind: "distance", points: byDistance, total, reach, basis, from: first, to: last, faith: rec.years[latest].allocation === "faith_then_distance" };
 }
 
@@ -145,8 +161,8 @@ export function reachStatus(rec, dist) {
   if (y.non_preference_offers > 0) return { status: "spare", year, label: `Room for all in ${year}` };
   const offeredAll = allOffered(y);
   const dist_ = distances(y);
-  const groups = groupsOf(y).filter((g) => dist_[g] != null || offeredAll.includes(g));
-  if (!groups.length) return { status: "unknown", year, label: `No distance figures published (${year})` };
+  const groups = countedGroups(rec, y).filter((g) => dist_[g] != null || offeredAll.includes(g));
+  if (!groups.length) return { status: "unknown", year, label: `No distance figures published${splitByFaith(rec) ? " for places open to everyone" : ""} (${year})` };
   if (dist == null) {
     const vals = groups.map((g) => dist_[g]).filter((v) => v != null);
     const range = vals.length ? `${Math.min(...vals).toFixed(2)}–${Math.max(...vals).toFixed(2)} mi` : "everyone";
@@ -270,7 +286,7 @@ export function renderAdmissions(root, school, rec, mapApi, sources) {
       ${model?.kind === "distance" ? `
       <h3 class="section">Chance of a place: green is good</h3>
       <div class="heat-legend">${CHANCE_CLASSES.map((k) => `<span><i style="background:${cssVar(k.color)}"></i>${k.label}</span>`).join("")}</div>
-      <p class="note">The shading on the map shows your estimated chance of a place at each distance from the school. It's worked out from ${model.from}–${model.to} offer days, with recent years counting more${groupsOf(rec.years[model.to]).length > 1 ? " and every band counting equally, since you won't know your child's band in advance" : ""}. It doesn't include siblings${model.faith ? ", faith criteria" : ""} or waiting-list places, so treat it as a guide, not a promise.</p>` : ""}
+      <p class="note">The shading on the map shows your estimated chance of a place at each distance from the school. It's worked out from ${model.from}–${model.to} offer days, with recent years counting more${splitByFaith(rec) ? ". Only the places open to everyone count, not those for families of a faith" : groupsOf(rec.years[model.to]).length > 1 ? " and every band counting equally, since you won't know your child's band in advance" : ""}. It doesn't include siblings${model.faith ? ", faith criteria" : ""} or waiting-list places, so treat it as a guide, not a promise.</p>` : ""}
 
       <h3 class="section">How far places reached, year by year</h3>
       <div class="chips" data-role="years">${ys.map((yr) => `<button class="chip" data-year="${yr}" aria-pressed="${yr === ui.year}">${yr}</button>`).join("")}</div>

@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt, store } from "./util.js";
-import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, loadLaIndex, ensureLas, laName } from "./state.js";
-import { chanceModel, chanceAt, percentage, distances, allOffered, groupsForBand, latestYear, datesAdvice } from "./admissions.js";
+import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, isFaithSchool, loadLaIndex, ensureLas, laName } from "./state.js";
+import { chanceModel, chanceAt, percentage, distances, allOffered, groupsForBand, countedGroups, latestYear, datesAdvice } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
 /* ================================================================== */
@@ -154,6 +154,8 @@ export const planFull = () => plan.length >= MAX_PLAN;
 
 const postcodePrompt = "Search a postcode to see your chances.";
 const noFigures = "No distance figures for this intake";
+const siblingAssumed = "if siblings come first here, as at most schools. Check the school's policy.";
+const siblingFaith = "At a faith school a sibling's place can depend on faith. The school's policy says how.";
 const siblingNoFigures = "No distance figures here. Siblings usually come early in the order; the school's policy says how.";
 const loadFailed = "This school couldn't be loaded";
 
@@ -173,10 +175,15 @@ function estimateFor(school, intake) {
   const sibling = whatIf.siblings[school.urn];
   const priority = ["catchment_then_distance", "random_by_zone"].includes(year?.allocation)
     && year.criteria?.some((c) => /^siblings?$/i.test(c.label));
-  if (sibling && (priority || model?.kind === "distance")) return { chance: SIBLING_CHANCE, sibling: true };
+  // The council's own table lists places for siblings; elsewhere it's an assumption we name.
+  const published = sibling && rec?.years?.[latestYear(rec)]?.criteria?.some((c) =>
+    /^(open: )?(children with )?siblings?( at the school( or paired school)?)?$/i.test(c.label));
+  const faith = sibling && !published && (isFaithSchool(school) || model?.faith);
+  if (faith && model?.kind === "distance") return { chance: null, reason: siblingFaith };
+  if (sibling && (priority || model?.kind === "distance")) return { chance: SIBLING_CHANCE, sibling: true, basis: published ? "" : siblingAssumed };
   if (model?.kind === "rule") return { chance: null, reason: model.rule.pill, note: model.rule.note };
   if (model?.kind === "lottery") return { chance: null, reason: "Places by random draw" };
-  if (model?.kind !== "distance") return { chance: null, reason: sibling ? siblingNoFigures : noFigures };
+  if (model?.kind !== "distance") return { chance: null, reason: faith ? siblingFaith : sibling ? siblingNoFigures : noFigures };
   if (school._dist == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
   const scaled = scaleModelForDemand(model, (whatIf.demand || 0) / 100);
   return { chance: probability(chanceAt(scaled, school._dist)), basis: model.basis };
@@ -223,7 +230,7 @@ function latestCutoffText(rec) {
   const d = distances(y);
   const open = allOffered(y);
   const band = publishedBand(rec, whatIf.band);
-  const groups = groupsForBand(y, band);
+  const groups = band ? groupsForBand(y, band) : countedGroups(rec, y);
   const vals = groups.map((g) => (open.includes(g) ? Infinity : d[g])).filter((v) => v != null);
   if (!vals.length) return "–";
   if (vals.every((v) => !Number.isFinite(v))) return `all offered (${yr})`;
