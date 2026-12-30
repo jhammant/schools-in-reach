@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt } from "./util.js";
-import { state, on, matchesPhase, admissionsFor, laForDistrict, isFaithSchool, laName , isSelectiveSchool } from "./state.js";
-import { chanceModel, chanceAt, RULE_CAVEATS } from "./admissions.js";
+import { state, on, matchesPhase, outsideIntake, admissionsFor, laForDistrict, nationOf, intakeLabels, isFaithSchool, laName, isSelectiveSchool } from "./state.js";
+import { chanceModel, chanceAt, datesAdvice, RULE_CAVEATS } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
 import { hasClosed } from "./deadlines.js";
 import { wireLocate, dropLocation } from "./locate.js";
@@ -73,7 +73,8 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
 
   function phaseSchools() {
     // "Other types" in the DfE register covers secure units and similar: not schools a family applies to.
-    const all = state.schools.filter((s) => s.lat != null && matchesPhase(s, phase()) && !s._class.independent && !/other types/i.test(s.type_group || ""));
+    const all = state.schools.filter((s) => s.lat != null && !s._class.independent && !/other types/i.test(s.type_group || "")
+      && matchesPhase(s, phase()) && !outsideIntake(s, phase()));
     if (!state.home) return all;
     for (const miles of NEAR_MILES) {
       const near = all.filter((s) => s._dist != null && s._dist <= miles);
@@ -111,7 +112,7 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
     const council = la?.name || h?.district || "";
     return `
       <h3>Where do you live?</h3>
-      <p>Tell us your postcode so we can show schools near you and work out which council you'll apply through.</p>
+      <p>Tell us your postcode so we can show schools near you and explain how to apply.</p>
       ${h ? `<div class="helpme-card"><b>Your home</b><p>You've already set a pin${council ? ` in ${esc(council)}` : ""}. Everything is measured from there.</p></div>` : ""}
       <form class="helpme-inline" id="helpme-form">
         <input id="helpme-postcode" placeholder="Postcode, e.g. E8 1DY" autocapitalize="characters" inputmode="text" aria-label="Postcode">
@@ -133,7 +134,26 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
     return { phase: "secondary", entryYear, applyFrom: new Date(entryYear - 1, 8, 1), deadline: new Date(entryYear - 1, 9, 31), offerDay: nextWorkingDay(new Date(entryYear, 2, 1)) };
   }
 
+  function homeCouncil() {
+    const { districtCode, district, country } = state.home || {};
+    // Welsh councils use school codes, so the postcode's district code may be absent from the index.
+    const council = (districtCode && laForDistrict(districtCode))
+      || (country === "Wales" && state.las.find((la) => la.nation === country && la.name === district));
+    const code = String(council?.la_code || districtCode || "");
+    return { code, nation: country || nationOf(code) };
+  }
+
   function stepTwoHtml() {
+    const { code, nation } = homeCouncil();
+    const advice = datesAdvice(nation);
+    const labels = intakeLabels({ nation });
+    const options = Object.entries(labels).map(([phase, label]) => {
+      const name = phase === "primary" ? "Primary" : "Secondary";
+      const suffix = !advice || nation === "Scotland" ? ` (${label})` : "";
+      return `<label><input type="radio" name="helpme-phase" value="${phase}" ${phase === "primary" ? "checked" : ""}> ${name}${suffix}</label>`;
+    });
+    const phases = `<div class="helpme-phase" role="radiogroup" aria-label="School phase">${options.join("")}</div>`;
+    if (advice) return `<h3>Which schools are you looking for?</h3>${advice}${phases}`;
     const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const years = [];
     for (let y = thisYear - 16; y <= thisYear; y++) years.push(y);
@@ -144,10 +164,7 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
         <select id="helpme-month" aria-label="Birth month"><option value="" selected>Month</option>${months.map((m, i) => `<option value="${i}">${m}</option>`).join("")}</select>
         <select id="helpme-year" aria-label="Birth year"><option value="" selected>Year</option>${years.reverse().map((y) => `<option value="${y}">${y}</option>`).join("")}</select>
       </div>
-      <div class="helpme-phase" role="radiogroup" aria-label="School phase">
-        <label><input type="radio" name="helpme-phase" value="primary" checked> Primary (Reception)</label>
-        <label><input type="radio" name="helpme-phase" value="secondary"> Secondary (Year 7)</label>
-      </div>
+      ${phases}
       <div id="helpme-entry"></div>`;
   }
 
@@ -168,6 +185,10 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
 
   function stepFourHtml() {
     const ph = phase();
+    if (homeCouncil().nation !== "England") {
+      const nearest = phaseSchools().sort((a, b) => a._dist - b._dist).slice(0, 6);
+      return `<h3>Nearby ${ph} schools</h3>${nearest.map((s) => schoolRow(s, null)).join("") || "<p>We haven't found schools nearby yet. Try the map.</p>"}`;
+    }
     if (!state.schools.length) {
       return `<h3>Schools where you have a good chance</h3><p>Search a postcode first, then come back — we'll list schools you have a real chance at.</p>`;
     }
@@ -251,10 +272,12 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
       <p>Ready to rank schools? Open My plan and add the ones you like.</p>`;
   }
 
-  const RENDERERS = [stepOneHtml, stepTwoHtml, stepThreeHtml, stepFourHtml, stepFiveHtml, stepSixHtml];
+  const englishGuide = [stepOneHtml, stepTwoHtml, stepThreeHtml, stepFourHtml, stepFiveHtml, stepSixHtml];
+  const localGuide = [stepOneHtml, stepTwoHtml, stepFourHtml];
+  const guide = () => homeCouncil().nation === "England" ? englishGuide : localGuide;
 
-  function bindStep(i) {
-    if (i === 0) {
+  function bindStep(page) {
+    if (page === stepOneHtml) {
       const msg = $("#helpme-msg", body);
       const form = $("#helpme-form", body);
       form.addEventListener("submit", async (e) => {
@@ -277,10 +300,15 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
       const usePin = $("#helpme-use-pin", body);
       if (usePin) usePin.addEventListener("click", () => { step = 1; render(); });
     }
-    if (i === 1) {
+    if (page === stepTwoHtml) {
+      const radios = $$('input[name="helpme-phase"]', body);
+      if (homeCouncil().nation !== "England") {
+        entry = { phase: "primary" };
+        radios.forEach((radio) => radio.addEventListener("change", () => { entry.phase = radio.value; }));
+        return;
+      }
       const month = $("#helpme-month", body);
       const year = $("#helpme-year", body);
-      const radios = $$('input[name="helpme-phase"]', body);
       let phaseChosenByHand = false;
       radios.forEach((r) => r.addEventListener("change", () => { phaseChosenByHand = true; }));
       const update = (e) => {
@@ -314,7 +342,7 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
       [month, year, ...radios].forEach((el) => el.addEventListener("change", update));
       update();
     }
-    if (i === 3) {
+    if (page === stepFourHtml) {
       $$("[data-select]", body).forEach((b) => b.addEventListener("click", () => { closeGuide({ keepHistory: true }); selectSchool(Number(b.dataset.select)); }));
       $$("[data-add]", body).forEach((b) => b.addEventListener("click", () => { addToPlan(Number(b.dataset.add)); render(); }));
     }
@@ -322,13 +350,15 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
 
   function render() {
     dropLocation();
-    body.innerHTML = RENDERERS[step]();
-    bar.style.width = `${((step + 1) / 6) * 100}%`;
-    label.textContent = `Step ${step + 1} of 6`;
+    const pages = guide();
+    step = Math.min(step, pages.length - 1);
+    body.innerHTML = pages[step]();
+    bar.style.width = `${((step + 1) / pages.length) * 100}%`;
+    label.textContent = `Step ${step + 1} of ${pages.length}`;
     backBtn.disabled = step === 0;
-    nextBtn.textContent = step === 5 ? "Close" : "Next";
-    planBtn.hidden = step !== 5;
-    bindStep(step);
+    nextBtn.textContent = step === pages.length - 1 ? "Close" : "Next";
+    planBtn.hidden = step !== pages.length - 1;
+    bindStep(pages[step]);
     body.scrollTop = 0;
   }
 
@@ -368,7 +398,7 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
   backdrop.addEventListener("click", () => closeGuide());
 
   nextBtn.addEventListener("click", () => {
-    if (step === 5) { closeGuide(); return; }
+    if (step === guide().length - 1) { closeGuide(); return; }
     step += 1;
     render();
   });
@@ -391,6 +421,15 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
   });
 
   // Keep the guide current as schools and home load or change.
-  on("schools", () => { if (sheet.classList.contains("open") && (step === 3 || step === 4)) render(); });
-  on("home", () => { if (sheet.classList.contains("open") && step === 0) render(); });
+  on("schools", () => { if (sheet.classList.contains("open") && [stepFourHtml, stepFiveHtml].includes(guide()[step])) render(); });
+  let guideNation = homeCouncil().nation;
+  on("home", () => {
+    const { nation } = homeCouncil();
+    if (nation !== guideNation) {   // another nation has another guide
+      step = 0;
+      entry = null;
+    }
+    guideNation = nation;
+    if (sheet.classList.contains("open")) render();
+  });
 }

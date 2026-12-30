@@ -6,6 +6,7 @@ import { renderSchool, preferredTab } from "./school.js";
 import { renderLeague } from "./league.js";
 import { renderArea } from "./area.js";
 import { renderShortlist } from "./shortlist.js";
+import { councilNotice } from "./admissions.js";
 import { ofstedHeadline } from "./ofsted.js";
 import { initCatchments, renderCatchments, setCatchmentsVisible, highlightCatchment } from "./catchments.js";
 import { initPlanner } from "./planner.js";
@@ -35,6 +36,11 @@ function go(hash, push) {
   const url = hash ? `#${hash}` : location.pathname + location.search;
   if (push && (location.hash.slice(1) || "") !== hash) history.pushState(null, "", url);
   else history.replaceState(null, "", url);
+}
+
+function linkedView() {
+  const [view] = location.hash.slice(1).split(/[?&]/, 1);
+  return ["plan", "league", "area", "shortlist"].includes(view) ? view : null;
 }
 
 function showView(view, { push = true } = {}) {
@@ -215,11 +221,15 @@ async function applyHome(home, { pan = true } = {}) {
   // Your own council first, then any council within about three miles (people often apply across borders).
   const nearby = await lasAtPoints([...ringPoints(home, 1.5), ...ringPoints(home, 3)]);
   await ensureLas([...(la ? [String(la.la_code)] : []), ...nearby].slice(0, 6));
+  if (state.home === home) showHomeStatus(home, la);
+}
+
+function showHomeStatus(home, la) {
   const council = la ? la.name : home.district;
-  const hasCutoffs = la && state.laData.get(String(la.la_code))?.admissions;
+  const notice = la && councilNotice(String(la.la_code));
   status(
     `Showing distances from <strong>${esc(home.label)}</strong>${council ? ` in ${esc(council)}` : ""}. ${home.precision === "pin" ? "" : "Drag the pin to your exact front door for a more precise distance."}` +
-      (la && !hasCutoffs ? ` <span class="muted">We haven't added ${esc(council)} council's admissions cut-offs yet, so chances aren't shown for its schools.</span>` : ""),
+      (notice ? ` <span class="muted">${notice}</span>` : ""),
   );
 }
 
@@ -278,6 +288,8 @@ function onSchoolsLoaded(codes) {
   renderCatchments();
   if (activeView === "league") renderLeague(selectSchool);
   if (activeView === "shortlist") renderShortlist(selectSchool);
+  const retry = $("#search-status [data-retry-la]");
+  if (retry && state.home && codes.includes(retry.dataset.retryLa)) showHomeStatus(state.home, laForDistrict(state.home.districtCode));
   if (/Zoom in or search/.test($("#search-status").textContent)) status("");
 }
 
@@ -329,6 +341,7 @@ async function main() {
   });
   initReportOffer();
   initList(selectSchool);
+  on("schools", onSchoolsLoaded);
   planner = initPlanner({ selectSchool });
   $("#shortlist-count").textContent = state.shortlist.size || "";
   $$(".tabs [data-view]").forEach((b) => b.addEventListener("click", () => showView(b.dataset.view)));
@@ -344,17 +357,16 @@ async function main() {
       selectSchool(Number(urn), p.get("tab"), { push: false });
       return;
     }
-    const view = location.hash.slice(1);
-    showView(["league", "area", "shortlist", "plan"].includes(view) ? view : "schools", { push: false });
+    showView(linkedView() || "schools", { push: false });
   });
 
   const las = await loadLaIndex();
   if (!las.length) {
     status("School data is still being prepared. Please check back shortly.");
-    return;
+    // A parent can retry the index from a saved plan.
+    await new Promise((resolve) => on("laIndex", () => { if (state.las.length) resolve(); }));
   }
 
-  on("schools", onSchoolsLoaded);
   on("home", () => {
     renderList(selectSchool);
     renderCatchments();
@@ -375,8 +387,14 @@ async function main() {
     if (activeView === "schools") renderList(selectSchool);
   });
 
-  // "Back to <postcode>" in the list summary returns the map to the pin.
   document.addEventListener("click", (e) => {
+    const retry = e.target.closest?.("button[data-retry-la]");
+    if (retry) {
+      retry.disabled = true;
+      retry.textContent = "Loading…";
+      ensureLas([retry.dataset.retryLa], { retry: true });
+    }
+    // "Back to <postcode>" in the list summary returns the map to the pin.
     if (!e.target?.closest?.('[data-action="home-view"]') || !state.home) return;
     mapApi.panTo(state.home.lat, state.home.lon, 14);
   });
@@ -430,14 +448,15 @@ async function main() {
     loadForView();
   }
 
+  const view = linkedView();
   if (params.get("school")) {
     const urn = Number(params.get("school"));
     if (!state.byUrn.has(urn)) await ensureLas([params.get("la") || "204"]);
     const s = state.byUrn.get(urn);
     if (s?.lat != null) mapApi.panTo(s.lat, s.lon, 14);
     selectSchool(urn, params.get("tab"));
-  } else if (["league", "area", "shortlist", "plan"].includes(location.hash.slice(1))) {
-    showView(location.hash.slice(1), { push: false });
+  } else if (view) {
+    showView(view, { push: false });
   }
 }
 

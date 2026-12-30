@@ -95,4 +95,19 @@ await test("families a year behind get their own dates in one line", () => {
   assert.match(at(2026, 12, 22).html, /in September 2028\? Applications open around 1 September 2027\. Secondary closes on 31 October 2027 and Reception on 15 January 2028\./);
 });
 
+await test("waiting lists have no end date and appeals stay current through the summer", () => {
+  // Arrange
+  const words = "Places still come up after offer day, some as late as the autumn. Ask the council for your child&#39;s position and check in now and then.";
+  // Act
+  const { secondary, reception } = at(2027, 3, 29);
+  // Assert
+  assert.equal(secondary.now.when, "from late March");
+  assert.equal(secondary.now.todo, words);
+  assert.equal(reception.step("Waiting lists move").when, "from late April");
+  assert.equal(reception.step("Waiting lists move").todo, words);
+  assert.equal(at(2027, 3, 30).secondary.now.label, "Appeals");
+  assert.equal(at(2027, 6, 1).secondary.now.label, "Appeals");
+  assert.doesNotMatch(at(2027, 9, 1).html, /Still waiting|31 December/);
+});
+
 console.log(`${count} timeline tests passed`);

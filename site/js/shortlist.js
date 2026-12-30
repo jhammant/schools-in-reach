@@ -17,7 +17,7 @@ export function renderShortlist(onSelect) {
   const rows = [
     ["Phase", (s) => esc(GROUP_META[s._class.group]?.label)],
     ["Council", (s) => esc(laName(s._la))],
-    ["Type", (s) => esc(s._class.independent ? "Independent" : s.type_group)],
+    ["Type", (s) => esc(s._class.typeLabel)],
     ["Distance", (s) => (s._dist != null ? fmt.mi(s._dist) : "–")],
     ["Your chances", (s) => perIntake(s, (rec) => reachPill(rec, s._dist, s)) || "–"],
     ["Ofsted", (s) => esc(s._ofsted || "–")],

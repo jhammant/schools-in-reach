@@ -2,6 +2,15 @@ import { $, $$, esc, fmt, cssVar, SERIES } from "./util.js";
 import { state, isFaithSchool, isSelectiveSchool, hasAdmissionsData, laName } from "./state.js";
 import { elevenPlusNote } from "./eleven_plus.js";
 
+const localDates = {
+  Scotland: "Scotland works differently. Children usually get a place at their catchment school, and parents make a placing request for another one. The council gives the dates.",
+  Wales: "Wales has its own dates. The council gives them.",
+  "Northern Ireland": "Northern Ireland has its own dates and its own transfer from primary school. The Education Authority gives them.",
+};
+
+/** One paragraph per nation, shared by My plan and Help me. */
+export const datesAdvice = (nation) => Object.hasOwn(localDates, nation) ? `<p>${localDates[nation]}</p>` : "";
+
 const years = (rec) => Object.keys(rec?.years || {}).map(Number).sort((a, b) => a - b);
 export const latestYear = (rec) => years(rec).at(-1);
 
@@ -56,7 +65,11 @@ export const RULE_CAVEATS = {
   catchment_then_distance: { pill: "Catchment area applies", note: "This school gives priority to children who live in its catchment area (the neighbourhood it mainly serves). Distance then decides within each group, so your chances outside the catchment are lower than these figures suggest. Check the council's catchment map to see which side of the line you're on." },
 };
 
-export function chanceModel(rec) {
+export function groupsForBand(y, band) {
+  return band ? groupsOf(y).filter((g) => g === band || g === `Band ${band}`) : groupsOf(y);
+}
+
+export function chanceModel(rec, band = null) {
   const ys = years(rec);
   if (!ys.length) return null;
   const latest = ys.at(-1);
@@ -74,7 +87,7 @@ export function chanceModel(rec) {
     }
     const d = distances(y);
     const open = allOffered(y);
-    const cutoffs = groupsOf(y)
+    const cutoffs = groupsForBand(y, band)
       .map((g) => (open.includes(g) || (d[g] != null && d[g] > OPEN_BAND_MILES) ? Infinity : d[g]))
       .filter((v) => v != null);
     cutoffs.forEach((cutoff) => points.push({ yr, cutoff, w: w / cutoffs.length }));
@@ -157,9 +170,22 @@ export function reachPill(rec, dist, school = null) {
 
 /* ---------- detail tab ---------- */
 
+export function councilNotice(code) {
+  const data = state.laData.get(code);
+  if (data?.status === "retrying") return `<span data-retry-la="${esc(code)}">Loading…</span>`;
+  if (data?.status === "failed") {
+    return `We couldn't load the figures. <button class="chip" data-retry-la="${esc(code)}">Try again</button>`;
+  }
+  return data?.admissions ? "" : `We haven't added ${esc(laName(code))} council's admissions cut-offs yet, so chances aren't shown for its schools.`;
+}
+
 export function renderAdmissions(root, school, rec, mapApi, sources) {
   if (!rec) {
     mapApi.clearRings();
+    if (["failed", "retrying"].includes(state.laData.get(school._la)?.status)) {
+      root.innerHTML = `<div class="callout">${councilNotice(school._la)}</div>`;
+      return;
+    }
     const { group, independent } = school._class;
     const council = laName(school._la);
     let msg = "We don't have admissions figures for this school yet.";
@@ -252,7 +278,7 @@ export function renderAdmissions(root, school, rec, mapApi, sources) {
         </tbody>
       </table>
       </div>
-      ${(y.notes || []).length ? `<p class="note">${y.notes.map(esc).join("<br>")}</p>` : ""}
+      ${(y.notes || []).length ? `<p class="note">${y.notes.map(admissionsNote).join("<br>")}</p>` : ""}
 
       ${home && dist != null && y.allocation !== "random_by_zone" ? waitingListHtml(y, groups, dists, dist, ui.year) : ""}
 
@@ -283,6 +309,14 @@ export function heatBands(model, { minChance = 0 } = {}) {
     .filter((b) => b.miles > 0);
 }
 
+// Older bundles have the wrong language in the two-class note from b3_wandsworth.py.
+export const LEGACY_BILINGUAL_NOTE = "Belleville Wix Academy runs two parallel admission classes each year (Bilingual German-English immersion, and English).";
+const correctedNote = LEGACY_BILINGUAL_NOTE.replace("German", "French");
+
+function admissionsNote(note) {
+  return esc(String(note ?? "").replace(LEGACY_BILINGUAL_NOTE, correctedNote));
+}
+
 function distanceNote(school) {
   const a = state.laData.get(school._la)?.admissions;
   if (a?.distance_method === "walking_route") return `${laName(school._la)} measures the shortest walking route, which is usually a little longer than a straight line, so real distances may be bigger than these.`;
@@ -309,7 +343,7 @@ function waitingListHtml(y, groups, dists, dist, year) {
       <thead><tr>${groups.length > 1 ? "<th>Band</th>" : ""}<th class="num">Reached (mi)</th><th class="num">Places on distance</th><th class="num">Places needed</th></tr></thead>
       <tbody>${rows.map((x) => `<tr>${groups.length > 1 ? `<td>${esc(x.g)}</td>` : ""}<td class="num">${x.r.toFixed(3)}</td><td class="num">${x.n}</td><td class="num"><strong>${x.lo === x.hi ? x.lo : `${x.lo}–${x.hi}`}</strong></td></tr>`).join("")}</tbody>
     </table>
-    <p class="note">This is our estimate, not published data: councils don't say how far waiting lists move. A handful of places freeing up in a band is common; dozens is not. It's always worth joining the waiting list — ask the council for your child's position after offer day.</p>`;
+    <p class="note">This is our estimate, not published data. Most councils don't say how far waiting lists move. A handful of places freeing up in a band is common; dozens is not. It's always worth joining the waiting list — ask the council for your child's position after offer day.</p>`;
 }
 
 function drawChart(wrap, rec, ys, ui, dist, onYear) {

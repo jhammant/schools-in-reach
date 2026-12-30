@@ -100,7 +100,7 @@ export function renderList(onSelect) {
         .map((s) => {
           const meta = GROUP_META[s._class.group];
           const color = cssVar(meta?.color || "--s3");
-          const bits = [meta?.label, s._class.independent ? "Independent" : s.type_group, s.gender && s.gender !== "Mixed" ? s.gender : null, s.age_low != null && s.age_high != null ? `Ages ${s.age_low}–${s.age_high}` : null, manyLas ? laName(s._la) : null].filter(Boolean);
+          const bits = [meta?.label, s._class.typeLabel, s.gender && s.gender !== "Mixed" ? s.gender : null, s.age_low != null && s.age_high != null ? `Ages ${s.age_low}–${s.age_high}` : null, manyLas ? laName(s._la) : null].filter(Boolean);
           const ofsted = s._ofsted ? `<span class="pill plain">Ofsted: ${esc(s._ofsted)}</span>` : "";
           const faith = s.religious_character && !/does not apply|none|not applicable/i.test(s.religious_character) ? `<span class="pill plain">${esc(s.religious_character)}</span>` : "";
           const selective = isSelectiveSchool(s) ? `<span class="pill plain" title="Places depend on an entrance test, usually taken in September of Year 6">Grammar · entrance test</span>` : "";

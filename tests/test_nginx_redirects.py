@@ -26,6 +26,17 @@ def free_port():
 
 
 class RedirectRulesTest(unittest.TestCase):
+    def test_scripts_and_styles_are_revalidated_on_both_sites(self):
+        for name, template in TEMPLATES.items():
+            with self.subTest(service=name):
+                # Arrange
+                extensions = ("js", "css")
+                # Act
+                config = template.read_text(encoding="utf-8")
+                # Assert
+                for extension in extensions:
+                    self.assertIn(rf'location ~* \.{extension}$ {{ add_header Cache-Control "no-cache";', config)
+
     def test_no_captured_path_that_reaches_a_redirect_can_hold_a_line_break(self):
         for name, template in TEMPLATES.items():
             # Arrange

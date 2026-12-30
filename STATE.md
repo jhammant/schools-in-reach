@@ -38,8 +38,7 @@ schools; secondary entry 2026 for 12 of 14, bands included.
 - No admissions figures anywhere outside London (Kent etc. publish them; not parsed).
 - NI can't have chance estimates — post-primary is not distance-based and SEAG publishes
   no cut-off scores. Scotland/Wales use catchment areas, not distances.
-- Chance model treats all bands equally and uses one waiting-list freeing rate for every
-  band; partly selective schools aren't modelled as two queues.
+- The chance model weights bands equally by default. It does not model two queues at partly selective schools.
 - Heat map and "space for everyone" ignore a school's single-sex status.
 
 **Crawlable pages, estate-agent widget and billing (21 Sep 2026)**

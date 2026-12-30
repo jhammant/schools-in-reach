@@ -52,8 +52,8 @@
   font-size: 11px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
 }
 .plan-most-likely { font-size: 14px; margin: 8px 0 4px; }
-.plan-outcome-list, .plan-waiting { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 5px; }
-.plan-outcome-list li, .plan-waiting li { font-size: 13px; line-height: 1.45; }
+.plan-outcome-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 5px; }
+.plan-outcome-list li { font-size: 13px; line-height: 1.45; }
 
 /* timeline */
 .tl-phase { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); margin: 20px 0 10px; }

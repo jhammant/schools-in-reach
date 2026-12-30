@@ -3,17 +3,26 @@ import { SITE, getJSON, milesBetween, store, pointInGeometry } from "./util.js";
 const cache = new Map();
 
 /** Fetch a data file once. Optional files resolve to null so a missing dataset hides its section instead of breaking the page. */
-export function load(name) {
-  if (!cache.has(name)) {
-    cache.set(
-      name,
-      getJSON(SITE.dataBase + name).catch((err) => {
-        console.warn(`[data] ${err.message}`);
-        return null;
-      }),
-    );
-  }
-  return cache.get(name);
+export function load(name, retry = false) {
+  const cached = cache.get(name);
+  if (cached && !(retry && cached.resolve)) return cached.promise;
+
+  // Existing callers follow the new request. A late answer cannot replace it.
+  const entry = {};
+  entry.promise = new Promise((resolve) => { entry.resolve = resolve; });
+  cache.set(name, entry);
+  cached?.resolve(entry.promise);
+  getJSON(SITE.dataBase + name).catch((err) => {
+    if (err.status === 404 && name.endsWith("/admissions.json")) return {};
+    console.warn(`[data] ${err.message}`);
+    return null;
+  }).then((data) => {
+    if (cache.get(name) !== entry) return;
+    if (data == null) cache.delete(name);
+    entry.resolve(data);
+    delete entry.resolve;
+  });
+  return entry.promise;
 }
 
 /** A file inside one local authority's folder, e.g. laFile("204", "ofsted.json"). */
@@ -21,9 +30,11 @@ export const laFile = (laCode, name) => load(`la/${laCode}/${name}`);
 
 export const state = {
   las: [], // index of English local authorities
+  laIndexLoaded: false,
+  laIndexFailed: false,
   laByCode: new Map(),
   laByDistrict: new Map(), // ONS district code -> DfE LA code, from the official lookup
-  laData: new Map(), // la_code -> { admissions, ofsted }
+  laData: new Map(), // la_code -> { admissions, ofsted, schoolCount, status }
   schools: [],
   byUrn: new Map(),
   home: null, // { lat, lon, label, postcode?, district? }
@@ -41,14 +52,15 @@ export function emit(event, payload) {
   (listeners.get(event) || []).forEach((fn) => fn(payload));
 }
 
-export async function loadLaIndex() {
+export async function loadLaIndex({ retry = false } = {}) {
+  state.laIndexLoaded = false;
   const [index, geometry, ...nations] = await Promise.all([
-    load("england/las.json"),
-    load("england/la_geometry.json"),
+    load("england/las.json", retry),
+    load("england/la_geometry.json", retry),
     // Each nation ships its own council index; a missing one just means it isn't built yet.
-    load("uk/wales_las.json"),
-    load("uk/scotland_las.json"),
-    load("uk/northern_ireland_las.json"),
+    load("uk/wales_las.json", retry),
+    load("uk/scotland_las.json", retry),
+    load("uk/northern_ireland_las.json", retry),
   ]);
   state.las = [...(index?.las || [])];
   nations.forEach((n) => (n?.las || []).forEach((la) => state.las.push({ ...la, nation: la.nation || la.region })));
@@ -57,11 +69,22 @@ export async function loadLaIndex() {
   Object.entries(geometry?.las || {}).forEach(([code, g]) => (g.lad_codes || []).forEach((lad) => state.laByDistrict.set(lad, code)));
   // Outside England a council's own ONS code is the district code.
   state.las.forEach((la) => (la.lad_codes || []).forEach((lad) => { if (!state.laByDistrict.has(lad)) state.laByDistrict.set(lad, String(la.la_code)); }));
+  state.laIndexFailed = !index || nations.includes(null);
+  state.laIndexLoaded = true;
+  emit("laIndex");
   return state.las;
 }
 
 /** "England", "Wales", "Scotland" or "Northern Ireland" for a council code. */
-export const nationOf = (code) => state.laByCode.get(String(code))?.nation || "England";
+export function nationOf(code) {
+  const nation = state.laByCode.get(String(code))?.nation;
+  if (nation) return nation;
+  // Saved plans can open before the index loads. Wales uses DfE codes 660–681.
+  if (/^S\d{8}$/.test(code)) return "Scotland";
+  if (/^N\d{8}$/.test(code)) return "Northern Ireland";
+  if (/^W\d{8}$/.test(code) || (code >= 660 && code <= 681)) return "Wales";
+  return "England";
+}
 
 /** Local authorities whose school bounding box overlaps a lat/lon box, nearest first. */
 export function lasInBounds(south, west, north, east, centre) {
@@ -144,36 +167,43 @@ export const laForDistrict = (ladCode) => {
 const inflight = new Map();
 
 /** Load schools, admissions and Ofsted for these local authorities (once each) and merge them into state. */
-export async function ensureLas(codes) {
-  const wanted = [...new Set(codes.map(String))].filter((c) => state.laByCode.has(c) && !state.laData.has(c));
+export async function ensureLas(codes, { retry = false } = {}) {
+  // A schools event can itself request schools. Only retry failed files on request.
+  const wanted = [...new Set(codes.map(String))].filter((c) =>
+    state.laByCode.has(c) && (!state.laData.has(c) || (retry && state.laData.get(c).status === "failed") || inflight.has(c)));
   if (!wanted.length) return false;
-  await Promise.all(
-    wanted.map((code) => {
-      if (!inflight.has(code)) {
-        inflight.set(
-          code,
-          Promise.all([laFile(code, "schools.json"), laFile(code, "admissions.json"), laFile(code, "ofsted.json")]).then(([schools, admissions, ofsted]) => {
-            const rows = Array.isArray(schools) ? schools : schools?.schools || [];
-            rows.forEach((s) => {
-              s.urn = Number(s.urn);
-              s._la = code;
-              s._class = classify(s);
-              if (s._class.hidden) return;
-              if (state.home && s.lat != null) s._dist = milesBetween(state.home, s);
-              if (!state.byUrn.has(s.urn)) {
-                state.byUrn.set(s.urn, s);
-                state.schools.push(s);
-              }
-            });
-            // A file with no schools in it (e.g. a council that publishes nothing) counts as no data.
-            const hasRows = admissions && (Object.keys(admissions.secondary || {}).length || Object.keys(admissions.primary || {}).length);
-            state.laData.set(code, { admissions: hasRows ? admissions : null, ofsted, schoolCount: rows.length });
-          }),
-        );
+  await Promise.all(wanted.map((code) => {
+    if (!retry && inflight.has(code)) return inflight.get(code);
+    if (state.laData.has(code)) state.laData.get(code).status = "retrying";
+    const files = ["schools.json", "admissions.json", "ofsted.json"].map((file) => load(`la/${code}/${file}`, retry));
+    const request = Promise.all(files).then(([schools, admissions, ofsted]) => {
+      if (inflight.get(code) !== request) return inflight.get(code);
+      const rows = Array.isArray(schools) ? schools : schools?.schools || [];
+      // Check the whole file before putting any of its schools on the map.
+      const prepared = rows.map((s) => {
+        const urn = Number(s?.urn);
+        if (!Number.isSafeInteger(urn) || urn <= 0) throw new Error(`Invalid school in ${code}`);
+        return { ...s, urn, _la: code, _class: classify(s) };
+      });
+      for (const s of prepared) {
+        if (s._class.hidden || state.byUrn.has(s.urn)) continue;
+        if (state.home && s.lat != null) s._dist = milesBetween(state.home, s);
+        state.byUrn.set(s.urn, s);
+        state.schools.push(s);
       }
-      return inflight.get(code);
-    }),
-  );
+      const hasRows = admissions && (Object.keys(admissions.secondary || {}).length || Object.keys(admissions.primary || {}).length);
+      const status = schools == null || admissions == null ? "failed" : "ready";
+      state.laData.set(code, { admissions: hasRows ? admissions : null, ofsted, schoolCount: rows.length, status });
+    }).catch((err) => {
+      cache.delete(`la/${code}/schools.json`);
+      console.warn(`[data] ${err.message}`);
+      state.laData.set(code, { status: "failed" });
+    }).finally(() => {
+      if (inflight.get(code) === request) inflight.delete(code);
+    });
+    inflight.set(code, request);
+    return request;
+  }));
   emit("schools", wanted);
   return true;
 }
@@ -206,7 +236,9 @@ export function classify(s) {
   const phase = (s.phase || "").toLowerCase();
   const typeGroup = (s.type_group || "").toLowerCase();
   const type = (s.type || "").toLowerCase();
-  const independent = typeGroup.includes("independent");
+  const cityTechnology = type === "city technology college";
+  const independent = !cityTechnology && typeGroup.includes("independent");
+  const typeLabel = cityTechnology ? s.type : independent ? "Independent" : s.type_group;
   let group;
   if (typeGroup.includes("special") || type.includes("special") || type.includes("pupil referral") || type.includes("alternative provision")) group = "special";
   else if (phase === "nursery") group = "nursery";
@@ -229,7 +261,7 @@ export function classify(s) {
   // FE colleges only appear when looking for sixth form / 16+ options.
   const college = typeGroup.includes("colleges");
   if (college) group = "post16";
-  return { group, independent, hasSixth, hidden, college };
+  return { group, independent, typeLabel, hasSixth, hidden, college };
 }
 
 export const GROUP_META = {
@@ -265,6 +297,10 @@ export function matchesPhase(s, wanted) {
 
 /** What each phase's admissions figures are for, in the words families use. */
 export const INTAKES = { primary: "Reception", secondary: "Year 7" };
+const SCOTTISH_INTAKES = { primary: "P1", secondary: "S1" };
+export const schoolNation = (s) => s.nation || nationOf(s._la);
+export const isScottish = (s) => schoolNation(s) === "Scotland";
+export const intakeLabels = (s) => isScottish(s) ? SCOTTISH_INTAKES : INTAKES;
 
 /**
  * Every admissions record a school has. An all-through school can have two, Reception and Year 7, with
@@ -284,6 +320,15 @@ export function admissionsRecords(urn, phase) {
  */
 export const admissionsFor = (urn, phase) => admissionsRecords(urn, phase).at(-1) || null;
 
+/** Published intakes override register ages. Some Reception classes are registered from five. */
+export function outsideIntake(s, phase, record = admissionsFor(s.urn, phase)) {
+  if (isScottish(s)) return s._class.group !== "allthrough" && s._class.group !== phase;
+  if (record) return false;
+  return phase === "primary"
+    ? s.age_low >= 7 || s._class.group === "nursery" || s._class.group === "post16"
+    : s.age_low >= 12 || (s.age_high > 0 && s.age_high <= 11);
+}
+
 /** Whether a school takes children into both Reception and Year 7. */
 export const takesBothIntakes = (s) => Object.keys(INTAKES).every((phase) => matchesPhase(s, phase));
 
@@ -296,7 +341,7 @@ export function perIntake(s, html, phase) {
   return admissionsRecords(s.urn, phase)
     .map((rec) => {
       const part = html(rec);
-      return part && named ? `<div><span class="small muted">${INTAKES[rec.phase]}</span> ${part}</div>` : part;
+      return part && named ? `<div><span class="small muted">${intakeLabels(s)[rec.phase]}</span> ${part}</div>` : part;
     })
     .join("");
 }
