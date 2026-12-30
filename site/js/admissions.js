@@ -98,7 +98,15 @@ export function chanceModel(rec, band = null) {
   const finite = points.map((p) => p.cutoff).filter(Number.isFinite);
   // How far to draw: a little beyond the furthest real cut-off, so an "everyone offered" band doesn't paint the whole map.
   const reach = finite.length ? Math.min(OPEN_BAND_MILES, Math.max(...finite) * 1.25) : OPEN_BAND_MILES;
-  return { kind: "distance", points: byDistance, total, reach, from: ys[0], to: latest, faith: rec.years[latest].allocation === "faith_then_distance" };
+  // A chance without a figure from the latest offer day names the years it rests on.
+  const known = [...new Set(points.map((p) => p.yr))];
+  const [first, last] = [known[0], known.at(-1)];
+  const basis = last === latest ? "" : `from ${known.length > 2 ? `${first} to ${last}` : known.join(" and ")} offers`;
+  return { kind: "distance", points: byDistance, total, reach, basis, from: first, to: last, faith: rec.years[latest].allocation === "faith_then_distance" };
+}
+
+export function percentage(p, digits = 0) {
+  return p > 0.99 ? "99%+" : p < 0.01 ? "under 1%" : `${(p * 100).toFixed(digits)}%`;
 }
 
 export function chanceAt(model, miles) {
@@ -159,10 +167,10 @@ export function reachPill(rec, dist, school = null) {
     if (c != null) {
       const status = c >= 0.6 ? "--good" : c >= 0.2 ? "--warning" : "--neutral";
       const word = c >= 0.6 ? "Good chance" : c >= 0.2 ? "Worth a try" : "Long shot";
-      const pct = c > 0.99 ? "99%+" : c < 0.01 ? "under 1%" : `${Math.round(c * 100)}%`;
+      const pct = percentage(c) + (model.basis ? ` ${model.basis}` : "");
       const frame = c > 0.99 ? "nearly every family at your distance got a place" : c < 0.01 ? "very few families at your distance got a place" : `about ${Math.round(c * 10)} in 10 families at your distance got a place`;
       const faith = school && isFaithSchool(school);
-      return `<span class="pill" style="--dot: var(${faith ? "--neutral" : status})" title="${esc(`${r.label}. An estimate from ${model.from}–${model.to} offer days: ${frame}.${faith ? " Faith criteria usually come before distance at this school." : ""}`)}">${word} · ${pct}${faith ? " · faith school" : ""}</span>`;
+      return `<span class="pill" style="--dot: var(${faith ? "--neutral" : status})${model.basis ? "; white-space: normal" : ""}" title="${esc(`${r.label}. An estimate from ${model.from}–${model.to} offer days: ${frame}.${faith ? " Faith criteria usually come before distance at this school." : ""}`)}">${word} · ${pct}${faith ? " · faith school" : ""}</span>`;
     }
   }
   return `<span class="pill" style="--dot: var(${STATUS_COLOR[r.status]})">${esc(r.label)}</span>`;
@@ -235,7 +243,7 @@ export function renderAdmissions(root, school, rec, mapApi, sources) {
       });
       const chance = chanceAt(model, dist);
       const chanceFrame = chance == null || chance > 0.99 ? "" : chance < 0.01 ? "Very few families at your distance got a place." : `That's about ${Math.round(chance * 10)} in 10 families at your distance.`;
-      const chanceText = chance == null ? "" : `<div class="chance-big">${chance > 0.99 ? "99%+" : chance < 0.01 ? "Under 1%" : `${Math.round(chance * 100)}%`} <span>estimated chance of a place, based on distance</span></div>${chanceFrame ? `<p class="small" style="margin:0 0 6px">${chanceFrame}</p>` : ""}`;
+      const chanceText = chance == null ? "" : `<div class="chance-big">${chance > 0.99 ? "99%+" : chance < 0.01 ? "Under 1%" : `${Math.round(chance * 100)}%`} <span>estimated chance of a place, based on distance${model.basis ? ` ${model.basis}` : ""}</span></div>${chanceFrame ? `<p class="small" style="margin:0 0 6px">${chanceFrame}</p>` : ""}`;
       verdict = `
         <div class="callout" style="--dot: var(${chance == null ? STATUS_COLOR[r?.status] || "--neutral" : chance >= 0.6 ? "--good" : chance >= 0.2 ? "--warning" : "--neutral"})">
           ${chanceText}
