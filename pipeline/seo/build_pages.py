@@ -251,9 +251,9 @@ def with_both_intakes(records, school):
     return [(intake, found.get(intake, {})) for intake in INTAKES.values()]
 
 
-# Mirrors OPEN_BAND_MILES in site/js/admissions.js: a published "cut-off" beyond this
-# (e.g. 7.2 or 350 mi) means everyone in that band was offered, not a real boundary.
-OPEN_BAND_MILES = 3
+# Mirrors ABSURD_MILES in site/js/admissions.js: a published "cut-off" beyond this (350 mi) can't be
+# a distance to a school, so everyone in that band was offered. Anything nearer is a real limit.
+OPEN_BAND_MILES = 50
 
 
 def year_distances(y):

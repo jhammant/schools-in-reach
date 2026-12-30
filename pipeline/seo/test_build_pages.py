@@ -222,8 +222,8 @@ class HelpersTest(unittest.TestCase):
     def test_open_band_cutoffs_read_as_all_offered(self):
         year = {"max_distance": {"A": 350.7, "B": 0.62}}
         self.assertEqual(seo.distance_text(year), ["A: All offered", "B: 0.62 mi"])
-        self.assertFalse(seo.is_open_band(3.0))
-        self.assertTrue(seo.is_open_band(3.15))
+        self.assertFalse(seo.is_open_band(5.386))
+        self.assertTrue(seo.is_open_band(350.7))
 
     def test_non_http_sources_not_executable(self):
         self.assertEqual(seo.safe_url("javascript:alert(1)"), "")

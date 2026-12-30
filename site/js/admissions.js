@@ -42,8 +42,10 @@ function distanceOffers(y, group) {
 
 // Each older year counts this much as the year after it, so recent intakes dominate.
 export const RECENCY = 0.75;
-// Published "cut-offs" beyond this (7.2 mi, 350 mi) mean everyone in that band was offered.
+// The map draws no further than this. A longer distance is still a real limit unless the record
+// says that everyone was offered a place, or it can't be a distance to a school (350 mi).
 const OPEN_BAND_MILES = 3;
+const ABSURD_MILES = 50;
 export const CHANCE_CLASSES = [
   { min: 0.8, label: "80–100%", color: "--chance-1" },
   { min: 0.6, label: "60–80%", color: "--chance-2" },
@@ -88,7 +90,7 @@ export function chanceModel(rec, band = null) {
     const d = distances(y);
     const open = allOffered(y);
     const cutoffs = groupsForBand(y, band)
-      .map((g) => (open.includes(g) || (d[g] != null && d[g] > OPEN_BAND_MILES) ? Infinity : d[g]))
+      .map((g) => (open.includes(g) || d[g] > ABSURD_MILES ? Infinity : d[g]))
       .filter((v) => v != null);
     cutoffs.forEach((cutoff) => points.push({ yr, cutoff, w: w / cutoffs.length }));
   });
@@ -97,7 +99,8 @@ export function chanceModel(rec, band = null) {
   const byDistance = [...points].sort((a, b) => b.cutoff - a.cutoff);
   const finite = points.map((p) => p.cutoff).filter(Number.isFinite);
   // How far to draw: a little beyond the furthest real cut-off, so an "everyone offered" band doesn't paint the whole map.
-  const reach = finite.length ? Math.min(OPEN_BAND_MILES, Math.max(...finite) * 1.25) : OPEN_BAND_MILES;
+  const near = finite.filter((miles) => miles <= OPEN_BAND_MILES);
+  const reach = near.length ? Math.min(OPEN_BAND_MILES, Math.max(...near) * 1.25) : OPEN_BAND_MILES;
   // A chance without a figure from the latest offer day names the years it rests on.
   const known = [...new Set(points.map((p) => p.yr))];
   const [first, last] = [known[0], known.at(-1)];
@@ -153,7 +156,7 @@ export function reachStatus(rec, dist) {
   const bandWord = groups.length === 1 ? "" : " bands";
   if (hits === groups.length) return { status: "in", year, hits, total: groups.length, label: groups.length === 1 ? `In reach in ${year}` : `In reach, every${bandWord.slice(0, -1)} (${year})` };
   if (hits > 0) return { status: "some", year, hits, total: groups.length, label: `In reach, ${hits} of ${groups.length}${bandWord} (${year})` };
-  return { status: "out", year, hits, total: groups.length, label: `Places stopped a little closer in ${year}` };
+  return { status: "out", year, hits, total: groups.length, label: `Places stopped closer in ${year}` };
 }
 
 export function reachPill(rec, dist, school = null) {
@@ -249,7 +252,7 @@ export function renderAdmissions(root, school, rec, mapApi, sources) {
           ${chanceText}
           <strong>You're ${fmt.mi(dist)} away in a straight line.</strong>
           ${furthest != null ? `In ${ui.year}, places on distance reached families up to ${fmt.mi(furthest, 3)} away.` : ""}
-          ${totalAllYears === 0 ? `The council didn't publish a distance figure for this school in ${ys.length > 1 ? `these ${ys.length} years` : "this year"}. That usually means it had room for everyone, or places weren't decided on distance.` : `Across ${ys.length} year${ys.length > 1 ? "s" : ""} of data, places reached your distance in`} ${totalAllYears === 0 ? "" : `${hitsAllYears.length} of ${totalAllYears} ${groups.length > 1 ? "band-years" : "years"}${hitsAllYears.length && hitsAllYears.length <= 6 ? ` (${esc(hitsAllYears.join(", "))})` : missesAllYears.length && missesAllYears.length <= 6 ? `; in ${esc(missesAllYears.join(", "))} places went to families living a little closer` : ""}.`}
+          ${totalAllYears === 0 ? `The council didn't publish a distance figure for this school in ${ys.length > 1 ? `these ${ys.length} years` : "this year"}. That usually means it had room for everyone, or places weren't decided on distance.` : `Across ${ys.length} year${ys.length > 1 ? "s" : ""} of data, places reached your distance in`} ${totalAllYears === 0 ? "" : `${hitsAllYears.length} of ${totalAllYears} ${groups.length > 1 ? "band-years" : "years"}${hitsAllYears.length && hitsAllYears.length <= 6 ? ` (${esc(hitsAllYears.join(", "))})` : missesAllYears.length && missesAllYears.length <= 6 ? `; in ${esc(missesAllYears.join(", "))} places went to families living closer` : ""}.`}
         </div>`;
     }
 
