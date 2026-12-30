@@ -124,10 +124,13 @@ test("a saved plan keeps its ranks while council replies arrive twice and out of
     };
     // Act
     const oldBox = find(".plan-sibling");
+    const { primary } = state.laData.get("991").admissions;
+    primary[81] = { years: { 2026: { max_distance: 1 } } };
     sibling(true);
     sibling(true);
     const known = find("#plan-outcome");
     const timeline = find("#plan-timeline").innerHTML;
+    delete primary[81];
     sibling(false);
     oldBox.dispatchEvent(new Event("change"));
     emit("plan", [82]);
@@ -500,14 +503,61 @@ test("a missing council mapping gives a removable row and never promotes the nex
 
 test("a change of scenario in another tab refreshes the offer and timeline", async (t) => {
   // Arrange
-  const { find } = await savedPlan(t, [2]);
-  saved.set("planWhatIf", '{"siblings":{"2":true}}');
+  const { find } = await savedPlan(t, [7]);
+  assert.match(find("#plan-outcome").innerHTML, /50\.0%/);
+  saved.set("planWhatIf", '{"siblings":{"7":true}}');
   // Act
   storageEvent("planWhatIf");
   // Assert
   assert.match(find("#plan-outcome").innerHTML, /95\.0%.*more than 9 in 10/);
-  assert.match(find("#plan-timeline").innerHTML, /Most likely: your 1st choice, School 2/);
+  assert.match(find("#plan-timeline").innerHTML, /Most likely: your 1st choice, School 7/);
 });
+
+test("a sibling tick gives no number where the school has no figures", async (t) => {
+  // Arrange
+  const words = "No distance figures here. Siblings usually come early in the order; the school's policy says how.";
+  // Act
+  const { view, find } = await savedPlan(t, [2, 3], {}, { siblings: { 2: true } });
+  // Assert
+  assert.ok(view.markup.includes(words));
+  assert.doesNotMatch(view.markup, /95%/);
+  assert.match(find("#plan-outcome").innerHTML, /Depends on your 1st choice \(School 2\), which we can't estimate\./);
+});
+
+for (const [years, words] of [
+  [{ 2018: { max_distance: 1 }, 2023: { max_distance: 1 }, 2026: {} }, " from 2018 and 2023 offers"],
+  [{ 2018: { max_distance: 1 }, 2021: { max_distance: 1 }, 2023: { max_distance: 1 }, 2026: {} }, " from 2018 to 2023 offers"],
+  [{ 2017: {}, 2018: { max_distance: 1 }, 2026: {} }, " from 2018 offers"],
+  [{ 2018: { max_distance: 1 }, 2026: { max_distance: 1 } }, ""],
+]) {
+  test(`a chance says which years it rests on:${words || " the latest needs no words"}`, async (t) => {
+    // Arrange
+    const { initHelpMe } = await import("./helpme.js");
+    const { renderAdmissions, reachPill } = await import("./admissions.js");
+    const { find, tab, view } = await savedPlan(t, [3]);
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
+    t.after(() => { delete globalThis.getComputedStyle; });
+    const root = { querySelector: () => null, querySelectorAll: () => [] };
+    const rec = state.laData.get("900").admissions.primary[3];
+    rec.years = years;
+    state.byUrn.get(3).lat = 51;
+    // Act
+    tab.click();
+    renderAdmissions(root, state.byUrn.get(3), rec, { showRings() {}, clearRings() {} }, []);
+    const body = mountGuide(find, initHelpMe);
+    find("#helpme-month").value = "";
+    for (let i = 0; i < 3; i++) find("#helpme-next").click();
+    // Assert
+    for (const html of [view.markup, find("#plan-outcome").innerHTML, body.innerHTML, root.innerHTML, reachPill(rec, 0.6)]) {
+      const text = html.replace(/<[^>]*>/g, "");
+      assert.match(text, /99%\+/);
+      assert.doesNotMatch(text, /[^–]\b100%/); // the map key says "80–100%"
+      assert.equal(/ from \d{4}( (to|and) \d{4})? offers/.test(text), Boolean(words));
+      assert.ok(text.includes(words));
+      if (words) assert.doesNotMatch(html, /2017–|–2026/); // no other place names a year without a figure
+    }
+  });
+}
 
 test("the ranked list and comparison explain a lottery and missing cut-offs", async (t) => {
   // Arrange

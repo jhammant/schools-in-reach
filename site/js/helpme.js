@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt } from "./util.js";
 import { state, on, matchesPhase, outsideIntake, admissionsFor, laForDistrict, nationOf, intakeLabels, isFaithSchool, laName, isSelectiveSchool } from "./state.js";
-import { chanceModel, chanceAt, datesAdvice, RULE_CAVEATS } from "./admissions.js";
+import { chanceModel, chanceAt, percentage, datesAdvice, RULE_CAVEATS } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
 import { hasClosed } from "./deadlines.js";
 import { wireLocate, dropLocation } from "./locate.js";
@@ -89,13 +89,18 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
     return model?.kind === "distance" && s._dist != null ? chanceAt(model, s._dist) : null;
   }
 
+  const basisFor = (s) => {
+    const basis = chanceModel(admissionsFor(s.urn, phase()))?.basis;
+    return basis ? ` ${basis}` : "";
+  };
+
   function schoolRow(s, chance) {
     const inPlan = isInPlan(s.urn);
     const disabled = inPlan || planFull();
     return `<div class="helpme-school">
       <div class="helpme-school-main">
         <strong>${esc(s.name)}</strong>
-        <span>${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""}${chance != null ? ` · ${Math.round(chance * 100)}% chance` : ""}</span>
+        <span>${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""}${chance != null ? ` · ${percentage(chance)} chance${basisFor(s)}` : ""}</span>
       </div>
       <div class="helpme-school-actions">
         <button type="button" data-select="${s.urn}">View</button>

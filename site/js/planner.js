@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt, store } from "./util.js";
 import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, loadLaIndex, ensureLas, laName } from "./state.js";
-import { chanceModel, chanceAt, distances, allOffered, groupsForBand, latestYear, datesAdvice } from "./admissions.js";
+import { chanceModel, chanceAt, percentage, distances, allOffered, groupsForBand, latestYear, datesAdvice } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
 /* ================================================================== */
@@ -62,10 +62,6 @@ export function combineOutcomes(chances) {
 // Remove floating-point residue from sums of weighted samples.
 function probability(p) {
   return p < 1e-12 ? 0 : p > 1 - 1e-12 ? 1 : p;
-}
-
-function percentage(p, digits = 1) {
-  return p > 0.99 ? "99%+" : p < 0.01 ? "under 1%" : `${(p * 100).toFixed(digits)}%`;
 }
 
 /** A probability said out loud: 0.5 → "about 5 in 10". */
@@ -158,6 +154,7 @@ export const planFull = () => plan.length >= MAX_PLAN;
 
 const postcodePrompt = "Search a postcode to see your chances.";
 const noFigures = "No distance figures for this intake";
+const siblingNoFigures = "No distance figures here. Siblings usually come early in the order; the school's policy says how.";
 const loadFailed = "This school couldn't be loaded";
 
 function estimateFor(school, intake) {
@@ -176,13 +173,13 @@ function estimateFor(school, intake) {
   const sibling = whatIf.siblings[school.urn];
   const priority = ["catchment_then_distance", "random_by_zone"].includes(year?.allocation)
     && year.criteria?.some((c) => /^siblings?$/i.test(c.label));
-  if (sibling && (priority || !["rule", "lottery"].includes(model?.kind))) return { chance: SIBLING_CHANCE, sibling: true };
+  if (sibling && (priority || model?.kind === "distance")) return { chance: SIBLING_CHANCE, sibling: true };
   if (model?.kind === "rule") return { chance: null, reason: model.rule.pill, note: model.rule.note };
   if (model?.kind === "lottery") return { chance: null, reason: "Places by random draw" };
-  if (model?.kind !== "distance") return { chance: null, reason: noFigures };
+  if (model?.kind !== "distance") return { chance: null, reason: sibling ? siblingNoFigures : noFigures };
   if (school._dist == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
   const scaled = scaleModelForDemand(model, (whatIf.demand || 0) / 100);
-  return { chance: probability(chanceAt(scaled, school._dist)) };
+  return { chance: probability(chanceAt(scaled, school._dist)), basis: model.basis };
 }
 
 const inEngland = (school) => schoolNation(school) === "England";
@@ -194,8 +191,8 @@ function chanceHtml(school) {
     return `<span class="muted">${phases.map((phase) => labels[phase] + " · ").join("")}No estimate</span>`;
   }
   if (!inEngland(school)) return '<span class="muted">No estimate</span>';
-  const pill = ({ chance, sibling, reason, note }) => {
-    if (chance != null) return chancePill(chance, sibling);
+  const pill = ({ chance, sibling, reason, note, basis }) => {
+    if (chance != null) return chancePill(chance, sibling) + (basis ? ` <span class="small muted">${basis}</span>` : "");
     const title = note ? ` title="${esc(note)}"` : "";
     return `<span class="muted"${title}>${reason}</span>`;
   };
@@ -332,7 +329,7 @@ function compareHtml(loaded) {
 function offerBar(segments, partial) {
   return `<div class="plan-bar" role="img" aria-label="Estimated chances on offer day${partial ? " (part can't be estimated)" : ""}">
     ${segments.map(({ label, p, school, unknown }, i) => {
-      const title = unknown ? label : `${esc(label)}: ${percentage(p)}`;
+      const title = unknown ? label : `${esc(label)}: ${percentage(p, 1)}`;
       const text = !unknown && p >= 0.08 ? percentage(p, 0) : "";
       return `<span class="plan-seg" style="width:${p * 100}%;background:var(${school ? SEG_COLORS[i] : "--neutral"})" title="${title}">${text}</span>`;
     }).join("")}
@@ -362,7 +359,7 @@ export function outcomeHtml(schools, intake) {
     ${outcomes.map((row) => {
       const label = esc(row.label);
       if (row.skipped) return `<li>${label} — ${row.reason}</li>`;
-      if (row.p != null) return `<li><strong>${percentage(row.p)}</strong> — ${label} (${friendlyOdds(row.p)})${row.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}</li>`;
+      if (row.p != null) return `<li><strong>${percentage(row.p, 1)}</strong> — ${label} (${friendlyOdds(row.p)})${row.basis ? ` ${row.basis}` : ""}${row.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}</li>`;
       const name = blocker.school.name ? ` (${esc(blocker.school.name)})` : "";
       const reason = row === blocker ? row.reason
         : `Depends on your ${ordinal(blocker.rank)} choice${name}, which we can't estimate.`;
@@ -373,7 +370,7 @@ export function outcomeHtml(schools, intake) {
   const segments = outcomes.filter((row) => row.p != null);
   const remaining = probability(1 - segments.reduce((sum, row) => sum + row.p, 0));
   if (!segments.length) {
-    const note = intake && choices.length && choices.every((row) => row.reason === noFigures)
+    const note = intake && choices.length && choices.every((row) => [noFigures, siblingNoFigures].includes(row.reason))
       ? `<p class="note">We don't have ${INTAKES[intake]} figures for any school in your plan, so we can't estimate offer day.</p>` : "";
     return { ...unknown, html: note + list };
   }
