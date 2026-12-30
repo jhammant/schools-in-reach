@@ -53,9 +53,9 @@ server {
   location ^~ /.well-known/ { try_files $uri =404; }
   location ~ /\. { deny all; }
 
-  # Asset URLs are not versioned (/assets/app.js), so a long immutable cache would pin old JS/CSS
-  # against new HTML after a deploy. Revalidate after five minutes; serve stale while doing so.
-  # Data files can be an hour stale; HTML never.
+  # Check unversioned scripts against the current release on every visit.
+  location ~* \.js$ { add_header Cache-Control "no-cache"; include /etc/nginx/snippets/security-headers.conf; try_files $uri =404; }
+  location ~* \.css$ { add_header Cache-Control "no-cache"; include /etc/nginx/snippets/security-headers.conf; try_files $uri =404; }
   location /assets/ { add_header Cache-Control "public, max-age=300, stale-while-revalidate=86400"; include /etc/nginx/snippets/security-headers.conf; try_files $uri =404; }
   location /data/ { add_header Cache-Control "public, max-age=3600"; include /etc/nginx/snippets/security-headers.conf; try_files $uri =404; }
   location ~* \.geojson$ { default_type application/geo+json; add_header Cache-Control "public, max-age=3600"; include /etc/nginx/snippets/security-headers.conf; }

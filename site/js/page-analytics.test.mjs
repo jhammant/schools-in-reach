@@ -172,6 +172,21 @@ await test("an event that cannot be scrubbed is dropped, not sent", () => {
   // Assert
   assert.equal(sent, null);
 });
+await test("tab links allow parameters after the tab name", async () => {
+  // Arrange
+  const app = await readFile(new URL("app.js", import.meta.url), "utf8");
+  const ctx = vm.createContext({ location: {} });
+  vm.runInContext(app.match(/function linkedView\(\) \{[\s\S]*?\n\}/)[0], ctx);
+  for (const tab of ["plan", "league", "area", "shortlist"]) {
+    for (const suffix of ["", "?from=link", "&from=link", "extra"]) {
+      // Act
+      ctx.location.hash = "#" + tab + suffix;
+      const view = ctx.linkedView();
+      // Assert
+      assert.equal(view, suffix === "extra" ? null : tab, ctx.location.hash);
+    }
+  }
+});
 await test("the map takes a postcode out of the address bar before analytics starts", async () => {
   // Arrange: the function exactly as app.js defines it, with a stub browser.
   const app = await readFile(new URL("app.js", import.meta.url), "utf8");

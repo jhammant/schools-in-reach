@@ -23,11 +23,12 @@ server {
   # or a newly activated agent keeps seeing the preview.
   location = /agents.json { add_header Cache-Control "no-cache"; try_files $uri =404; }
   location /embed/slugs/ { add_header Cache-Control "no-cache"; try_files $uri $uri/ =404; }
-  location ~* \.(js|css)$ { add_header Cache-Control "public, max-age=300"; }
+  location ~* \.js$ { add_header Cache-Control "no-cache"; }
+  location ~* \.css$ { add_header Cache-Control "no-cache"; }
   location ~* \.xml$ { add_header Cache-Control "public, max-age=3600"; }
   location = /health { default_type text/plain; }
   # /embed/ intentionally permits framing by estate-agent sites: no X-Frame-Options
-  # or CSP frame-ancestors restriction. widget.js uses the 300-second JS cache above.
+  # or CSP frame-ancestors restriction.
   # HTML must never be cached by browsers, or people keep seeing yesterday's page after a deploy.
   location ~* \.html$ { add_header Cache-Control "no-cache, must-revalidate"; }
   location = / { add_header Cache-Control "no-cache, must-revalidate"; try_files /index.html =404; }

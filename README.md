@@ -25,10 +25,19 @@ site that serves it.
 - **School pages.** Admissions history, results against local and national averages,
   Ofsted (including the 2025 report cards), Parent View, finance and workforce.
 - **Neighbourhood.** Deprivation, census profile, crime, stations, parks and flood risk.
-- **Help me.** A six-step guide that works out your entry year from a birth month, your
-  council, the deadlines, the schools worth listing, and what changes your chances.
-- **My plan.** Rank up to six schools and see the likely outcome under the
-  equal-preference rule, with waiting-list estimates and a dated timeline.
+- **Help me.** In England, a six-step guide works out your entry year and deadlines.
+  Elsewhere in the UK, choose primary or secondary, see who gives the dates
+  and find nearby schools.
+- **My plan.** Rank up to six schools. The English timetable stays visible unless
+  every school is known to be outside England. Each other nation in the plan
+  has its own guidance. Only English schools count towards offer-day estimates.
+  Reception and Year 7 use separate figures and keep your original ranks.
+  Each school shows its estimate or explains why one is unavailable. Your band
+  applies to groups labelled A or Band A, and likewise for B to E.
+  For catchment areas and random draws, the sibling tick counts only if the latest
+  rules list sibling priority. Your browser saves school names with your choices.
+  After ten seconds you can choose **Try again** to request the figures again.
+  If you wait, the row still fills in when the figures arrive.
 
 Everything is an estimate from published data, never a promise, and the wording in the
 app says so.
@@ -48,8 +57,9 @@ year. `site/js/admissions.js` turns those into a chance curve:
 - schools that select by test, measure from a nodal point, or use a catchment boundary
   are flagged instead of scored, because a straight-line distance would mislead.
 
-Waiting-list movement uses the density of families between the cut-off and your
-distance, with a Poisson tail for the chance that enough places free up.
+The waiting-list estimate on a school's page shows how many places would need to
+come up to reach your home. We use the number of places offered by distance and
+assume the density of families beyond the cut-off is 50% to 100% of that inside it.
 
 ## Architecture
 

@@ -46,7 +46,7 @@ export const fmt = {
 
 export async function getJSON(url) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(`${url} → HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`${url} → HTTP ${res.status}`), { status: res.status });
   return res.json();
 }
 
@@ -62,8 +62,9 @@ export const store = {
   set(key, value) {
     try {
       localStorage.setItem(key, JSON.stringify(value));
+      return true;
     } catch {
-      /* storage unavailable: shortlist just won't persist */
+      return false;
     }
   },
 };

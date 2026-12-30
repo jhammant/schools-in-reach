@@ -1403,7 +1403,7 @@ class DeployFilesTest(unittest.TestCase):
         self.assertNotIn("max-age=31536000", text)
         # Old shared "Wrapped" links land on the renamed 30-second videos.
         self.assertIn("location ~ ^/wrapped/?$ { return 301 /video/$is_args$args; }", text)
-        self.assertIn("location ~ ^/school/([^/]+)/wrapped/?$ { return 301 /school/$1/video/$is_args$args; }", text)
+        self.assertIn(r"location ~ ^/school/([^/\r\n]+)/wrapped/?$ { return 301 /school/$1/video/$is_args$args; }", text)
         self.assertIn("location /data/ { add_header Cache-Control \"public, max-age=3600\"", text)
         self.assertIn("try_files $uri $uri/ =404;", text)
         self.assertIn("location = /health", text)

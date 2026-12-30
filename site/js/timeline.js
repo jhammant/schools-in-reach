@@ -23,7 +23,7 @@ export function buildTimeline(entryYear, today = new Date()) {
     { key: "closing", start: d(y - 1, 10, 31), label: "Closing date", when: `31 October ${y - 1}`, todo: hasClosed(d(y - 1, 10, 31), today) ? lateTodo(`1 March ${y}`) : `The big one: submit your application by the end of 31 October ${y - 1}. Six preferences is the usual number for London secondaries. After this date changes are harder.` },
     { key: "offer", start: d(y, 3, 1), label: "National Offer Day", when: `1 March ${y}`, todo: "Offers arrive, usually by email in the evening. You'll get the highest school on your list that can offer your child a place." },
     { key: "accept", start: d(y, 3, 15), label: "Accept or decline", when: `by about 15 March ${y}`, todo: "Accept the offer (check your council's exact date). Accepting doesn't hurt your waiting-list chances at schools you ranked higher." },
-    { key: "waiting", start: d(y, 3, 29), label: "Waiting lists move", when: `late March – about 21 July ${y}`, todo: "Places families turn down go to the waiting list in the same priority order. Ask the council for your child's position and check in now and then." },
+    { key: "waiting", start: d(y, 3, 29), label: "Waiting lists move", when: "from late March", todo: "Places still come up after offer day, some as late as the autumn. Ask the council for your child's position and check in now and then." },
     { key: "appeals", start: d(y, 3, 30), label: "Appeals", when: `lodge by about 29 March ${y}; hearings usually by June ${y}`, todo: "You can appeal for any school you were refused. Lodging an appeal is free and doesn't affect waiting lists." },
     { key: "start", start: d(y, 9, 1), label: "Starting secondary school", when: `early September ${y}`, todo: "First day. Whatever happened along the way, your child walks in with a fresh start." },
   ];
@@ -31,6 +31,7 @@ export function buildTimeline(entryYear, today = new Date()) {
     { key: "open", start: d(y - 1, 9, 1), label: "Applications open", when: `around 1 September ${y - 1} (some councils differ)`, todo: `Primary applications open, and they close on 15 January ${y}. Apply through your own council. The number of preferences varies by council, so check yours.` },
     { key: "closing", start: d(y, 1, 15), label: "Closing date", when: `15 January ${y}`, todo: hasClosed(d(y, 1, 15), today) ? lateTodo(`16 April ${y}`) : `Submit your reception application by the end of 15 January ${y}. List schools in your true order of preference.` },
     { key: "offer", start: d(y, 4, 16), label: "National Offer Day", when: `16 April ${y}`, todo: "Offers arrive. You'll get the highest school on your list that can offer your child a place." },
+    { key: "waiting", start: d(y, 4, 29), label: "Waiting lists move", when: "from late April", todo: "Places still come up after offer day, some as late as the autumn. Ask the council for your child's position and check in now and then." },
     { key: "start", start: d(y, 9, 1), label: "Starting reception", when: `early September ${y}`, todo: "First day of school — a big step, and it comes round faster than you think." },
   ];
   // Windows: each step is "current" until the next one starts.

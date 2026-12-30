@@ -1,51 +1,28 @@
 import { $, $$, esc, fmt, store } from "./util.js";
-import { state, on, emit, admissionsFor, admissionsRecords, perIntake, takesBothIntakes, INTAKES, ensureLas, laName } from "./state.js";
-import { chanceModel, chanceAt, distances, allOffered, groupsOf, RECENCY, latestYear } from "./admissions.js";
+import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, loadLaIndex, ensureLas, laName } from "./state.js";
+import { chanceModel, chanceAt, distances, allOffered, groupsForBand, latestYear, datesAdvice } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
 /* ================================================================== */
-/* Pure maths — DOM-free, unit-tested in tests/planner-math.mjs        */
+/* Pure maths — DOM-free, unit-tested in planner.test.mjs              */
 /* ================================================================== */
 
 /** Sibling priority comes before distance in admissions rules, so treat it as near-certain. */
 export const SIBLING_CHANCE = 0.95;
 
-// Beyond this many miles a published "cut-off" means everyone in the band was offered (admissions.js convention).
-const OPEN_BAND_MILES = 3;
+// A band selected for one school need not exist at the next.
+function publishedBand(rec, band) {
+  if (!band || band === "unsure") return null;
+  const letter = String(band).replace(/^Band /, "");
+  for (const y of Object.values(rec?.years || {})) {
+    if (y.allocation === "random_by_zone" || y.non_preference_offers > 0) continue;
+    if (groupsForBand(y, letter).some((g) => allOffered(y).includes(g) || distances(y)[g] != null)) return letter;
+  }
+  return null;
+}
 
-const yearsOf = (rec) => Object.keys(rec?.years || {}).map(Number).sort((a, b) => a - b);
-
-/**
- * chanceModel(rec) rebuilt from one band's cut-offs only (bands A–E from a test).
- * band null/"unsure", or a base model that isn't distance-based, passes through unchanged.
- * Falls back to the base model when the band has no usable cut-offs.
- */
 export function modelForBand(rec, band) {
-  const base = chanceModel(rec);
-  if (!band || band === "unsure" || !base || base.kind !== "distance") return base;
-  const ys = yearsOf(rec);
-  const latest = ys.at(-1);
-  const points = [];
-  ys.forEach((yr) => {
-    const y = rec.years[yr];
-    if (y.allocation === "random_by_zone") return;
-    const w = RECENCY ** (latest - yr);
-    if (y.non_preference_offers > 0) {
-      points.push({ yr, cutoff: Infinity, w });
-      return;
-    }
-    if (!groupsOf(y).includes(band)) return;
-    let cutoff = distances(y)[band];
-    if (allOffered(y).includes(band) || (cutoff != null && cutoff > OPEN_BAND_MILES)) cutoff = Infinity;
-    if (cutoff == null) return;
-    points.push({ yr, cutoff, w });
-  });
-  if (!points.length) return base;
-  points.sort((a, b) => b.cutoff - a.cutoff);
-  const total = points.reduce((a, p) => a + p.w, 0);
-  const finite = points.map((p) => p.cutoff).filter(Number.isFinite);
-  const reach = finite.length ? Math.min(OPEN_BAND_MILES, Math.max(...finite) * 1.25) : OPEN_BAND_MILES;
-  return { kind: "distance", points, total, reach, from: ys[0], to: latest, faith: rec.years[latest].allocation === "faith_then_distance" };
+  return chanceModel(rec, publishedBand(rec, band));
 }
 
 /**
@@ -63,100 +40,40 @@ export function scaleModelForDemand(model, delta) {
   };
 }
 
-/** P(X >= k) for X ~ Poisson(mean), by summing the CDF with the term recurrence term *= mean/i. */
-export function poissonTail(mean, k) {
-  if (k <= 0) return 1;
-  let term = Math.exp(-mean);
-  let cdf = term;
-  for (let i = 1; i < k; i++) {
-    term *= mean / i;
-    cdf += term;
-  }
-  return 1 - cdf;
-}
-
 /**
  * Equal-preferences outcome simulation: councils offer your highest-ranked school that can
  * offer a place, so P(offer at school i) = c[i] * product over j<i of (1 - c[j]).
- * `chances` may contain nulls (treated as 0). Returns { probs, none }; probs + none sum to 1.
+ * An unknown chance leaves that offer, all lower preferences and the chance of no offer unknown.
  */
 export function combineOutcomes(chances) {
-  const c = chances.map((v) => v ?? 0);
   let miss = 1;
-  const probs = c.map((p) => {
-    const out = p * miss;
-    miss *= 1 - p;
+  const probs = chances.map((p) => {
+    if (p == null || miss == null) {
+      miss = null;
+      return null;
+    }
+    const out = probability(p * miss);
+    miss = probability(miss * (1 - p));
     return out;
   });
   return { probs, none: miss };
 }
 
-/** Distance offers for a band in one year (mirrors the helper in admissions.js). */
-function distanceOffers(y, group) {
-  const row = (y.criteria || []).find((c) => /distance/i.test(c.label) && !/maximum/i.test(c.label));
-  if (!row) return null;
-  if (group === "All") return row.total ?? null;
-  return row.counts?.[group] ?? null;
+// Remove floating-point residue from sums of weighted samples.
+function probability(p) {
+  return p < 1e-12 ? 0 : p > 1 - 1e-12 ? 1 : p;
 }
 
-/**
- * Chance that the waiting list reaches `dist` miles by the end of the summer term.
- * For each band-year sample with cut-off r < dist, the places that must free up are
- * k = n * (dist^2 - r^2)/r^2 at the midpoint of the half-density/full-density range
- * (0.75 * k_full, like waitingListHtml), then P(Poisson(mean) >= k).
- * mean = meanPerBand scaled by PAN/175 when the PAN is known.
- * Samples are weighted like chanceModel (RECENCY ^ (latest - yr), normalised).
- * Returns null when there are no usable samples.
- */
-export function waitingChance(rec, band, dist, meanPerBand, pan) {
-  if (dist == null) return null;
-  const ys = yearsOf(rec);
-  if (!ys.length) return null;
-  const latest = ys.at(-1);
-  const mean = meanPerBand * (pan ? pan / 175 : 1);
-  const samples = [];
-  ys.forEach((yr) => {
-    const y = rec.years[yr];
-    if (y.allocation === "random_by_zone") return;
-    const w = RECENCY ** (latest - yr);
-    if (y.non_preference_offers > 0) {
-      samples.push({ p: 1, w });
-      return;
-    }
-    const groups = groupsOf(y).filter((g) => !band || band === "unsure" || g === band);
-    const d = distances(y);
-    const open = allOffered(y);
-    const usable = groups.filter((g) => open.includes(g) || d[g] != null);
-    usable.forEach((g) => {
-      let r = d[g];
-      if (open.includes(g) || (r != null && r > OPEN_BAND_MILES)) r = Infinity;
-      const wEach = w / usable.length;
-      if (!Number.isFinite(r) || r >= dist) {
-        samples.push({ p: 1, w: wEach });
-        return;
-      }
-      const n = distanceOffers(y, g);
-      if (!n) {
-        samples.push({ p: 0, w: wEach });
-        return;
-      }
-      const kFull = (n * (dist * dist - r * r)) / (r * r);
-      const k = Math.max(1, Math.round(0.75 * kFull));
-      samples.push({ p: poissonTail(mean, k), w: wEach });
-    });
-  });
-  if (!samples.length) return null;
-  const total = samples.reduce((a, s) => a + s.w, 0);
-  return samples.reduce((a, s) => a + s.p * s.w, 0) / total;
+function percentage(p, digits = 1) {
+  return p > 0.99 ? "99%+" : p < 0.01 ? "under 1%" : `${(p * 100).toFixed(digits)}%`;
 }
 
 /** A probability said out loud: 0.5 → "about 5 in 10". */
 export function friendlyOdds(p) {
   if (p == null) return "hard to say";
-  if (p <= 0) return "about 0 in 10";
-  if (p >= 1) return "about 10 in 10";
-  const n = Math.min(10, Math.max(1, Math.round(p * 10)));
-  return `about ${n} in 10`;
+  if (p > 0.9) return "more than 9 in 10";
+  if (p < 0.1) return "less than 1 in 10";
+  return `about ${Math.round(p * 10)} in 10`;
 }
 
 /* ================================================================== */
@@ -165,25 +82,41 @@ export function friendlyOdds(p) {
 
 const MAX_PLAN = 6;
 
-const plan = store.get("plan", []).map(Number).filter((u) => Number.isFinite(u));
-const planLa = store.get("planLa", {});
-const whatIf = Object.assign({ band: "unsure", demand: 0, freeing: "typical", siblings: {} }, store.get("planWhatIf", {}));
+let plan = [];
+let planLa = {};
+let planNames = {};
+let whatIf = {};
+let inMemory = false;
 
-const FREEING_MEANS = { few: 1, typical: 3, many: 6 };
+// Storage events can still be queued when a parent edits the plan in another tab.
+// If a write failed, keep this tab's edits until storage changes again.
+function readPlan() {
+  if (inMemory) return false;
+  const previous = plan;
+  const saved = store.get("plan", []);
+  plan = Array.isArray(saved) ? saved.map(Number).filter(Number.isFinite) : [];
+  planNames = store.get("planNames", {}) || {};
+  planLa = store.get("planLa", {}) || {};
+  const { band = "unsure", demand = 0, siblings = {} } = store.get("planWhatIf", {}) || {};
+  whatIf = { band, demand, siblings };
+  return previous.length !== plan.length || previous.some((urn, i) => plan[i] !== urn);
+}
+readPlan();
 
 function savePlan() {
-  store.set("plan", plan);
-  store.set("planLa", planLa);
+  for (const urn of plan) planNames[urn] = state.byUrn.get(urn)?.name || planNames[urn];
+  inMemory = !store.set("planLa", planLa) || !store.set("planNames", planNames) || !store.set("plan", plan);
 }
 
 function saveWhatIf() {
-  store.set("planWhatIf", whatIf);
+  if (!store.set("planWhatIf", whatIf)) inMemory = true;
 }
 
 /** Add a school to the plan (max 6). Records its council so it can be reloaded after a refresh. */
 export function addToPlan(urn) {
+  readPlan();
   const key = Number(urn);
-  if (plan.includes(key) || plan.length >= MAX_PLAN) return false;
+  if (!Number.isFinite(key) || plan.includes(key) || plan.length >= MAX_PLAN) return false;
   plan.push(key);
   const la = state.byUrn.get(key)?._la;
   if (la) planLa[key] = la;
@@ -193,9 +126,12 @@ export function addToPlan(urn) {
 }
 
 function removeFromPlan(urn) {
+  readPlan();
   const i = plan.indexOf(Number(urn));
   if (i < 0) return;
   plan.splice(i, 1);
+  delete planLa[urn];
+  delete planNames[urn];
   delete whatIf.siblings[urn];
   savePlan();
   saveWhatIf();
@@ -203,6 +139,7 @@ function removeFromPlan(urn) {
 }
 
 function moveInPlan(urn, dir) {
+  readPlan();
   const i = plan.indexOf(Number(urn));
   const j = i + dir;
   if (i < 0 || j < 0 || j >= plan.length) return;
@@ -219,33 +156,66 @@ export const planFull = () => plan.length >= MAX_PLAN;
 /* Chances with the what-if scenarios applied                          */
 /* ================================================================== */
 
-function modelFor(rec) {
-  return rec ? scaleModelForDemand(modelForBand(rec, whatIf.band), (whatIf.demand || 0) / 100) : null;
+const postcodePrompt = "Search a postcode to see your chances.";
+const noFigures = "No distance figures for this intake";
+const loadFailed = "This school couldn't be loaded";
+
+function estimateFor(school, intake) {
+  if (school.missing) return { chance: null, reason: school.reason };
+  const { group } = school._class;
+  if (school._class.independent) return { skipped: true, reason: "Has its own admissions" };
+  if (group === "special") return { skipped: true, reason: "Special schools have their own admissions" };
+  const phase = intake || group;
+  const rec = admissionsFor(school.urn, intake);
+  if (outsideIntake(school, phase, rec)) {
+    return { skipped: true, reason: `Doesn't take ${INTAKES[phase]}` };
+  }
+  if (!matchesPhase(school, intake)) return { chance: null, reason: noFigures };
+  const model = modelForBand(rec, whatIf.band);
+  const year = rec?.years?.[model?.year];
+  const sibling = whatIf.siblings[school.urn];
+  const priority = ["catchment_then_distance", "random_by_zone"].includes(year?.allocation)
+    && year.criteria?.some((c) => /^siblings?$/i.test(c.label));
+  if (sibling && (priority || !["rule", "lottery"].includes(model?.kind))) return { chance: SIBLING_CHANCE, sibling: true };
+  if (model?.kind === "rule") return { chance: null, reason: model.rule.pill, note: model.rule.note };
+  if (model?.kind === "lottery") return { chance: null, reason: "Places by random draw" };
+  if (model?.kind !== "distance") return { chance: null, reason: noFigures };
+  if (school._dist == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
+  const scaled = scaleModelForDemand(model, (whatIf.demand || 0) / 100);
+  return { chance: probability(chanceAt(scaled, school._dist)) };
 }
 
-/** Offer-day chance for one school and one of its records, with every scenario applied (sibling beats distance). */
-function chanceFor(school, rec) {
-  if (whatIf.siblings[school.urn]) return { chance: SIBLING_CHANCE, sibling: true, model: null };
-  const model = modelFor(rec);
-  const chance = model?.kind === "distance" && school._dist != null ? chanceAt(model, school._dist) : null;
-  return { chance, sibling: false, model };
+const inEngland = (school) => schoolNation(school) === "England";
+
+function chanceHtml(school) {
+  if (schoolNation(school) === "Scotland") {
+    const labels = intakeLabels(school);
+    const phases = Object.keys(labels).filter((phase) => !outsideIntake(school, phase));
+    return `<span class="muted">${phases.map((phase) => labels[phase] + " · ").join("")}No estimate</span>`;
+  }
+  if (!inEngland(school)) return '<span class="muted">No estimate</span>';
+  const pill = ({ chance, sibling, reason, note }) => {
+    if (chance != null) return chancePill(chance, sibling);
+    const title = note ? ` title="${esc(note)}"` : "";
+    return `<span class="muted"${title}>${reason}</span>`;
+  };
+  const estimates = Object.keys(INTAKES).map((phase) => ({ phase, ...estimateFor(school, phase) }));
+  const applicable = estimates.filter((estimate) => !estimate.skipped);
+  if (applicable.length === 1) return pill(applicable[0]);
+  if (!applicable.length) return [...new Set(estimates.map(pill))].join(" · ");
+  return applicable.map((estimate) =>
+    `<div><span class="small muted">${INTAKES[estimate.phase]}</span> ${pill(estimate)}</div>`).join("");
 }
 
-/** A school's chance as HTML: once for most, once per labelled intake for a school that takes Reception and Year 7. */
-function chanceHtml(school, html) {
-  const known = whatIf.siblings[school.urn] ? "" : perIntake(school, (rec) => html(chanceFor(school, rec)));
-  return known || html(chanceFor(school, null));
-}
-
-/**
- * Which intakes to work out offer day for. Usually one unnamed set of odds. If a school in the plan takes both
- * Reception and Year 7 and we have figures for either, the plan's other schools say which application this is;
- * if they don't, both.
- */
+/** Single-intake choices identify the application. Mixed plans use the same ranks for both intakes. */
 export function planIntakes(schools) {
-  if (!schools.some((s) => takesBothIntakes(s) && admissionsRecords(s.urn).length)) return [undefined];
-  const named = new Set(schools.filter((s) => !takesBothIntakes(s)).map((s) => s._class.group).filter((g) => INTAKES[g]));
-  return named.size === 1 ? [...named] : Object.keys(INTAKES);
+  if (!schools.length) return [undefined];
+  const phases = Object.keys(INTAKES);
+  const singles = schools.filter((s) => !takesBothIntakes(s));
+  const named = phases.filter((phase) => singles.some((s) => matchesPhase(s, phase)));
+  if (singles.length < schools.length) return named.length ? named : phases;
+  if (named.length === 1 && schools.every((s) => matchesPhase(s, named[0]))) return [undefined];
+  return named.length ? named : phases;
 }
 
 function latestCutoffText(rec) {
@@ -255,7 +225,8 @@ function latestCutoffText(rec) {
   if (y.non_preference_offers > 0) return `all offered (${yr})`;
   const d = distances(y);
   const open = allOffered(y);
-  const groups = groupsOf(y).filter((g) => !whatIf.band || whatIf.band === "unsure" || g === whatIf.band);
+  const band = publishedBand(rec, whatIf.band);
+  const groups = groupsForBand(y, band);
   const vals = groups.map((g) => (open.includes(g) ? Infinity : d[g])).filter((v) => v != null);
   if (!vals.length) return "–";
   if (vals.every((v) => !Number.isFinite(v))) return `all offered (${yr})`;
@@ -266,9 +237,8 @@ function latestCutoffText(rec) {
 
 /** Green, amber or neutral only — never red for a child's chances. */
 function chancePill(chance, sibling) {
-  if (chance == null) return `<span class="pill" style="--dot: var(--neutral)">hard to estimate</span>`;
   const color = chance >= 0.6 ? "--good" : chance >= 0.25 ? "--warning" : "--neutral";
-  const pct = chance > 0.99 ? "99%+" : chance < 0.01 ? "under 1%" : `${Math.round(chance * 100)}%`;
+  const pct = percentage(chance, 0);
   return `<span class="pill" style="--dot: var(${color})" title="${sibling ? "Siblings are usually offered before distance is considered." : "Estimated from past offer-day cut-offs, with your what-if choices applied."}">${pct}${sibling ? " · sibling" : ""}</span>`;
 }
 
@@ -282,7 +252,70 @@ const SEG_COLORS = ["--seq-6", "--seq-5", "--seq-4", "--seq-3", "--seq-2", "--se
 let selectSchoolFn = null;
 let planView = null;
 
-const planSchools = () => plan.map((u) => state.byUrn.get(u)).filter(Boolean);
+const retries = new Set();
+const loading = new Map();
+const requestKey = (code) => state.laByCode.has(code) ? code : "index";
+
+// Only the plan offers a retry after ten seconds. The original request can still finish.
+function loadPlanSchools(retryCode) {
+  const retry = retryCode && requestKey(retryCode);
+  const pending = new Set();
+  for (const code of plan.map(councilFor)) {
+    if (!code) continue;
+    const key = requestKey(code);
+    const data = state.laData.get(code);
+    const waiting = key === "index" ? !state.laIndexLoaded : !data || data.status === "retrying";
+    if (waiting) pending.add(key);
+  }
+  if (retry) pending.add(retry);
+  for (const [key, timer] of loading) {
+    if (pending.has(key) && key !== retry) continue;
+    clearTimeout(timer);
+    loading.delete(key);
+  }
+  for (const key of pending) {
+    if (loading.has(key)) continue;
+    if (key !== "index") ensureLas([key], { retry: key === retry });
+    else if (retry === key) loadLaIndex({ retry: true });
+    loading.set(key, setTimeout(() => {
+      loading.set(key, null);
+      if (!planView.hidden) renderPlan();
+    }, 10000));
+  }
+}
+
+function councilFor(urn) {
+  return String(state.byUrn.get(urn)?._la || planLa[urn] || "");
+}
+
+function planSchools() {
+  return plan.map((urn) => {
+    const code = councilFor(urn);
+    const school = state.byUrn.get(urn);
+    const data = state.laData.get(code);
+    if (school && !["failed", "retrying"].includes(data?.status)) return school;
+    const missing = { urn, _la: code, nation: school?.nation, missing: true, name: school?.name || planNames[urn] };
+    if (code && loading.get(requestKey(code)) === null) {
+      return { ...missing, retryable: true, reason: "This is taking longer than usual" };
+    }
+    const pending = code && loading.has(requestKey(code));
+    const retryable = !pending && code && (data ? data.status === "failed" : state.laIndexFailed);
+    let reason = pending ? "Loading…" : loadFailed;
+    if (data && !pending && !retryable) {
+      reason = missing.name ? "is no longer in the register under this number" : "This school is no longer in the register under its number";
+    }
+    return { ...missing, pending, retryable, reason };
+  });
+}
+
+function missingRow({ urn, name, retryable, reason }, rank) {
+  const retry = retryable ? `. <button class="plan-retry chip" data-urn="${urn}">Try again</button>` : "";
+  return `<li class="plan-row" data-urn="${urn}" tabindex="-1">
+    <span class="rank">${rank + 1}</span>
+    <span class="muted">${name ? esc(name) + (retryable ? " — " : " ") : ""}${reason}${retry}</span>
+    <button class="plan-remove" data-urn="${urn}" aria-label="Remove your ${ordinal(rank)} choice from the plan">✕</button>
+  </li>`;
+}
 
 function compareHtml(loaded) {
   return `<div style="overflow-x:auto"><table class="plan-compare">
@@ -290,102 +323,128 @@ function compareHtml(loaded) {
     <tbody>
       <tr><th>Distance</th>${loaded.map((s) => `<td>${s._dist != null ? fmt.mi(s._dist) : "–"}</td>`).join("")}</tr>
       <tr><th>Ofsted</th>${loaded.map((s) => `<td>${esc(s._ofsted || "–")}</td>`).join("")}</tr>
-      <tr><th>Estimated chance</th>${loaded.map((s) => {
-        const cell = ({ chance, sibling, model }) => {
-          const caveat = model?.kind === "rule" ? ` <span class="pill" style="--dot: var(--neutral)" title="${esc(model.rule.note)}">${esc(model.rule.pill)}</span>` : "";
-          return `${chancePill(chance, sibling)}${caveat}`;
-        };
-        return `<td>${chanceHtml(s, cell)}</td>`;
-      }).join("")}</tr>
+      <tr><th>Estimated chance</th>${loaded.map((s) => `<td>${chanceHtml(s)}</td>`).join("")}</tr>
       <tr><th>Latest cut-off</th>${loaded.map((s) => `<td>${perIntake(s, latestCutoffText) || "–"}</td>`).join("")}</tr>
     </tbody>
   </table></div>`;
 }
 
-export function outcomeHtml(loaded, intake) {
-  if (intake && !loaded.some((s) => whatIf.siblings[s.urn] || admissionsFor(s.urn, intake))) {
-    const html = `<p class="note">We don't have ${INTAKES[intake]} figures for any school in your plan, so we can't estimate offer day.</p>`;
-    return { html, pctSum: 100, probs: [], none: 1, bestIdx: 0, noneMostLikely: true };
-  }
-  const outcomes = loaded.map((s) => chanceFor(s, admissionsFor(s.urn, intake)).chance);
-  const { probs, none } = combineOutcomes(outcomes);
-  const segments = loaded.map((s, i) => ({ label: `your ${ordinal(i)} choice, ${s.name}`, p: probs[i], school: true, unknown: outcomes[i] == null })).concat([{ label: "none of these", p: none, school: false }]);
-  const pctSum = segments.reduce((a, seg) => a + seg.p * 100, 0);
-  const bestIdx = probs.reduce((best, p, i) => (p > probs[best] ? i : best), 0);
-  const noneMostLikely = none > 0 && none >= Math.max(...probs, 0);
-  const mostLikely = noneMostLikely
-    ? `Right now the single most likely outcome is <strong>none of these on offer day</strong> — but taken together your schools are still promising, and waiting lists move a lot between March and July.`
-    : `Most likely: <strong>your ${ordinal(bestIdx)} choice, ${esc(loaded[bestIdx].name)}</strong> (${friendlyOdds(probs[bestIdx])}).`;
-  const html = `
-    <div class="plan-bar" role="img" aria-label="Estimated chances on offer day">
-      ${segments.map((seg, i) => `<span class="plan-seg" style="width:${Math.max(seg.p * 100, seg.p > 0 ? 1.5 : 0)}%;background:var(${seg.school ? SEG_COLORS[i % SEG_COLORS.length] : "--neutral"})" title="${esc(seg.label)}: ${(seg.p * 100).toFixed(1)}%">${seg.p >= 0.08 ? `${Math.round(seg.p * 100)}%` : ""}</span>`).join("")}
-    </div>
-    <p class="plan-most-likely">${mostLikely}</p>
-    <ul class="plan-outcome-list">
-      ${segments.map((seg) => seg.unknown ? `<li><strong>Not known</strong> — ${esc(seg.label)} (hard to estimate, so not counted here)</li>` : `<li><strong>${(seg.p * 100).toFixed(1)}%</strong> — ${esc(seg.label)} (${friendlyOdds(seg.p)})${seg.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}`).join("")}
-    </ul>`;
-  return { html, pctSum, probs, none, bestIdx, noneMostLikely };
+function offerBar(segments, partial) {
+  return `<div class="plan-bar" role="img" aria-label="Estimated chances on offer day${partial ? " (part can't be estimated)" : ""}">
+    ${segments.map(({ label, p, school, unknown }, i) => {
+      const title = unknown ? label : `${esc(label)}: ${percentage(p)}`;
+      const text = !unknown && p >= 0.08 ? percentage(p, 0) : "";
+      return `<span class="plan-seg" style="width:${p * 100}%;background:var(${school ? SEG_COLORS[i] : "--neutral"})" title="${title}">${text}</span>`;
+    }).join("")}
+  </div>${partial ? `<p class="note">The part in grey can't be estimated.</p>` : ""}`;
 }
 
-function waitingHtml(loaded, bestIdx, noneMostLikely, intake) {
-  const freeingMean = FREEING_MEANS[whatIf.freeing] ?? 3;
-  const upto = noneMostLikely ? loaded.length : bestIdx;
-  const rows = loaded.slice(0, upto).map((s) => {
-    const rec = admissionsFor(s.urn, intake);
-    if (!rec) return null;
-    const yr = latestYear(rec);
-    const pan = yr ? rec.years[yr]?.pan : null;
-    const p = waitingChance(rec, whatIf.band, s._dist, freeingMean, pan);
-    if (p == null) return null;
-    return { s, p };
-  }).filter(Boolean);
-  if (!rows.length) return "";
-  const word = { few: "a few", typical: "a typical number of", many: "many" }[whatIf.freeing] || "a typical number of";
-  return `
-    <p>For each school above your most likely one, this is the estimated chance the waiting list reaches you by the end of the summer term if ${word} places free up. Accept your offer meanwhile — it doesn't hurt your waiting-list position.</p>
-    <ul class="plan-waiting">
-      ${rows.map(({ s, p }) => `<li><strong>${esc(s.name)}</strong>: if you don't get it on offer day, ${friendlyOdds(p)} by July</li>`).join("")}
-    </ul>`;
+export function outcomeHtml(schools, intake) {
+  // Keep the original rank for display, even when this intake skips a school.
+  const rows = schools.flatMap((school, rank) => inEngland(school) ? [{
+    school, rank, ...estimateFor(school, intake),
+    label: `your ${ordinal(rank)} choice${school.name ? `, ${school.name}` : ""}`,
+  }] : []);
+  const choices = rows.filter((row) => !row.skipped);
+  const { probs, none } = combineOutcomes(choices.map((row) => row.chance));
+  const unknown = { choices, probs, pctSum: null, none: null, bestIdx: null, noneMostLikely: null };
+  if (!rows.length) return { ...unknown, html: "" };
+  if (choices[0]?.school.pending) return { ...unknown, html: '<p class="note">Loading…</p>' };
+  if (rows.every((row) => row.reason === postcodePrompt)) {
+    return { ...unknown, html: `<p class="note">${postcodePrompt}</p>` };
+  }
+
+  choices.forEach((row, i) => { row.p = probs[i]; });
+  const blocker = choices.find((row) => row.p == null);
+  const complete = !blocker && choices.length > 0;
+  const outcomes = complete ? [...rows, { label: "none of these", p: none }] : rows;
+  const list = `<ul class="plan-outcome-list">
+    ${outcomes.map((row) => {
+      const label = esc(row.label);
+      if (row.skipped) return `<li>${label} — ${row.reason}</li>`;
+      if (row.p != null) return `<li><strong>${percentage(row.p)}</strong> — ${label} (${friendlyOdds(row.p)})${row.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}</li>`;
+      const name = blocker.school.name ? ` (${esc(blocker.school.name)})` : "";
+      const reason = row === blocker ? row.reason
+        : `Depends on your ${ordinal(blocker.rank)} choice${name}, which we can't estimate.`;
+      return `<li><strong>Not known</strong> — ${label} — ${reason}</li>`;
+    }).join("")}
+  </ul>`;
+
+  const segments = outcomes.filter((row) => row.p != null);
+  const remaining = probability(1 - segments.reduce((sum, row) => sum + row.p, 0));
+  if (!segments.length) {
+    const note = intake && choices.length && choices.every((row) => row.reason === noFigures)
+      ? `<p class="note">We don't have ${INTAKES[intake]} figures for any school in your plan, so we can't estimate offer day.</p>` : "";
+    return { ...unknown, html: note + list };
+  }
+  if (!complete && remaining > 0) segments.push({ label: "can't be estimated", p: remaining, unknown: true });
+  const bar = offerBar(segments, !complete && remaining > 0);
+  // Even with an unknown preference, a majority cannot be overtaken.
+  const bestIdx = probs.reduce((best, p, i) => (p > probs[best] ? i : best), 0);
+  if (!complete && probs[bestIdx] <= 0.5) return { ...unknown, html: bar + list };
+  const noneMostLikely = complete && none > 0 && none >= Math.max(...probs);
+  const mostLikely = noneMostLikely
+    ? `Right now the single most likely outcome is <strong>none of these on offer day</strong>.`
+    : `Most likely: <strong>${esc(choices[bestIdx].label)}</strong> (${friendlyOdds(probs[bestIdx])}).`;
+  const html = `${bar}<p class="plan-most-likely">${mostLikely}</p>${list}`;
+  const pctSum = complete ? segments.reduce((sum, row) => sum + row.p * 100, 0) : null;
+  return { html, choices, pctSum, probs, none, bestIdx, noneMostLikely };
+}
+
+// A redraw can replace controls while an event is queued, or keep the same button.
+function bindPlan(selector, event, action, root = planView) {
+  $$(selector, root).forEach((control) => {
+    control[`on${event}`] = () => {
+      if (!planView.hidden && control.isConnected) action(control);
+    };
+  });
 }
 
 /** Re-render only the scenario-dependent sections (so the demand slider survives its own input event). */
-function renderDynamic() {
-  const loaded = planSchools();
-  const outs = planIntakes(loaded).map((intake) => ({ intake, ...outcomeHtml(loaded, intake) }));
+function renderDynamic(schools) {
+  const loaded = schools.filter((s) => !s.missing);
+  const outs = planIntakes(loaded.filter(inEngland)).map((intake) => ({ intake, ...outcomeHtml(schools, intake) }));
   const titled = (intake, html) => (intake && html ? `<h4 class="tl-phase">If you're applying for ${INTAKES[intake]}</h4>${html}` : html);
-  $("#plan-outcome", planView).innerHTML = outs.map((o) => titled(o.intake, o.html)).join("");
-  $("#plan-outcome", planView).setAttribute("data-pct-sum", outs[0].pctSum.toFixed(1));
+  const outcome = $("#plan-outcome", planView);
+  outcome.innerHTML = outs.map((o) => titled(o.intake, o.html)).join("");
+  if (outs[0]?.pctSum != null) outcome.setAttribute("data-pct-sum", outs[0].pctSum.toFixed(1));
+  else outcome.removeAttribute("data-pct-sum");
   $("#plan-compare-wrap", planView).innerHTML = loaded.length ? compareHtml(loaded) : "";
-  $("#plan-waiting-wrap", planView).innerHTML = outs.map((o) => titled(o.intake, waitingHtml(loaded, o.bestIdx, o.noneMostLikely, o.intake))).join("");
-  const likely = loaded.length ? outs.filter((o) => !o.noneMostLikely) : [];
-  const likelyNote = likely.length ? { offer: likely.map((o) => `Most likely${o.intake ? ` for ${INTAKES[o.intake]}` : ""}: your ${ordinal(o.bestIdx)} choice, ${loaded[o.bestIdx].name}.`).join(" ") } : {};
-  renderTimeline($("#plan-timeline", planView), { today: new Date(), planNote: likelyNote });
-  $$("[data-select]", planView).forEach((b) => b.addEventListener("click", () => selectSchoolFn?.(Number(b.dataset.select))));
+  const likely = outs.filter((o) => o.bestIdx != null && !o.noneMostLikely);
+  const offer = likely.map((o) => `Most likely${o.intake ? ` for ${INTAKES[o.intake]}` : ""}: ${o.choices[o.bestIdx].label}.`).join(" ");
+  const timeline = $("#plan-timeline", planView);
+  if (timeline) renderTimeline(timeline, { planNote: { offer } });
+  bindPlan("[data-select]", "click", (b) => selectSchoolFn?.(Number(b.dataset.select)));
 }
 
-function renderPlan() {
+function renderPlan(retryUrn) {
   if (!planView) return;
   $("#plan-count").textContent = plan.length || "";
 
-  // Load councils for plan schools that aren't in memory yet (e.g. after a refresh).
-  const missingLas = plan.filter((u) => !state.byUrn.has(u)).map((u) => planLa[u]).filter(Boolean);
-  if (missingLas.length) ensureLas(missingLas); // the "schools" event re-renders once loaded
-
-  const schools = plan.map((u) => state.byUrn.get(u));
-  const loaded = schools.filter(Boolean);
+  const search = $("#plan-search", planView);
+  const query = search?.value || "";
+  const focused = search && document.activeElement === search;
+  const focusUrn = retryUrn || Number(document.activeElement?.dataset?.urn);
+  loadPlanSchools(retryUrn && councilFor(retryUrn));
+  const schools = planSchools();
+  const loaded = schools.filter((s) => !s.missing);
   const home = state.home;
+  const english = loaded.filter(inEngland);
+  const showAdvice = english.some((s) => !s._class.independent);
+  const nations = new Set(schools.map(schoolNation));
+  const localDates = [...nations].filter(datesAdvice).map((nation) => `<h3 class="section">${nation}</h3>${datesAdvice(nation)}`).join("");
 
   const listHtml = schools.length
     ? `<ol id="plan-list" class="plan-list">
         ${schools.map((s, i) => {
-          if (!s) return `<li class="plan-row"><span class="rank">${i + 1}</span><span class="muted">Loading…</span></li>`;
+          if (s.missing) return missingRow(s, i);
           const sibling = Boolean(whatIf.siblings[s.urn]);
-          return `<li class="plan-row" data-urn="${s.urn}">
+          return `<li class="plan-row" data-urn="${s.urn}" tabindex="-1">
             <span class="rank">${i + 1}</span>
             <div class="plan-main">
               <button class="plan-name" data-select="${s.urn}">${esc(s.name)}</button>
-              <span class="plan-meta">${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""} ${chanceHtml(s, (c) => chancePill(c.chance, c.sibling))}</span>
-              <label class="plan-sib"><input type="checkbox" class="plan-sibling" data-urn="${s.urn}" ${sibling ? "checked" : ""}> sibling at this school</label>
+              <span class="plan-meta">${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""} <span data-chance="${s.urn}">${chanceHtml(s)}</span></span>
+              ${inEngland(s) ? `<label class="plan-sib"><input type="checkbox" class="plan-sibling" data-urn="${s.urn}" ${sibling ? "checked" : ""}> sibling at this school</label>` : ""}
             </div>
             <div class="plan-tools">
               <button class="plan-move" data-urn="${s.urn}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(s.name)} up">↑</button>
@@ -404,10 +463,7 @@ function renderPlan() {
     <div id="plan-search-results" class="plan-search-results"></div>
     ${plan.length >= MAX_PLAN ? `<p class="note">Your plan is full at ${MAX_PLAN} schools — the usual London secondary number of preferences. Remove one to add another.</p>` : ""}`;
 
-  const distLine = home
-    ? `Distances use your home pin${home.label ? ` (${esc(home.label)})` : ""} — drag the pin on the map to try a different address.`
-    : `Search a postcode at the top of the page so we can measure your distance to each school.`;
-  const whatIfHtml = `
+  const whatIfHtml = !english.length ? "" : `
     <h3 class="section">What if…?</h3>
     <div class="callout" style="--dot: var(--neutral)">Every number here is an estimate from past years — real cut-offs move each year. Use this to feel prepared, not to count certainties.</div>
     <div class="whatif">
@@ -421,58 +477,81 @@ function renderPlan() {
         <input id="plan-demand" type="range" min="-20" max="20" step="1" value="${whatIf.demand || 0}"
           title="If more families apply, the same number of places runs out sooner, so cut-off distances shrink. We scale cut-offs by √(1/(1+change)): +20% demand shortens cut-offs by about 9%, -20% stretches them by about 12%.">
       </label>
-      <label>Places that free up after offer day
-        <select id="plan-freeing">
-          <option value="few"${whatIf.freeing === "few" ? " selected" : ""}>Few</option>
-          <option value="typical"${whatIf.freeing === "typical" ? " selected" : ""}>Typical</option>
-          <option value="many"${whatIf.freeing === "many" ? " selected" : ""}>Many</option>
-        </select>
-      </label>
-      <p class="note plan-dist-note">${distLine}</p>
+      ${home ? `<p class="note plan-dist-note">Distances use your home pin${home.label ? ` (${esc(home.label)})` : ""} — drag the pin on the map to try a different address.</p>` : ""}
     </div>`;
 
   planView.innerHTML = `
     <h2 class="plan-title">My plan</h2>
-    <p class="plan-intro">Pick up to ${MAX_PLAN} schools, put them in the order you'd want them, and see how the chances add up. Everything is saved in this browser only.</p>
+    <p class="plan-intro">Pick up to ${MAX_PLAN} schools and put them in the order you'd want them. Everything is saved in this browser only.</p>
     ${listHtml}
     <h3 class="section">Add a school</h3>
     ${addHtml}
     <h3 class="section" id="plan-compare-head"${loaded.length ? "" : " hidden"}>Compare your schools</h3>
     <div id="plan-compare-wrap"></div>
     ${whatIfHtml}
-    <h3 class="section">How offer day is likely to go</h3>
-    <p>Councils offer you the highest school on your list that can offer a place, so your order matters — always list schools in the order you truly want them.</p>
-    <div id="plan-outcome" data-pct-sum="100.0"></div>
-    <h3 class="section" id="plan-waiting-head">If you don't get it on offer day</h3>
-    <div id="plan-waiting-wrap"></div>
-    <h3 class="section">What happens when</h3>
-    <div id="plan-timeline"></div>`;
+    ${showAdvice ? `<h3 class="section">How offer day is likely to go${localDates ? " in England" : ""}</h3>
+    <p>Councils offer you the highest school on your list that can offer a place, so your order matters — always list schools in the order you truly want them.</p>` : ""}
+    <div id="plan-outcome"></div>
+    ${showAdvice ? `<h3 class="section">If you don't get it on offer day</h3>
+    <p>Places still come up after offer day, some as late as the autumn. We can't give reliable odds for that. Accept the offer you get: it doesn't hurt your waiting-list position.</p>` : ""}
+    ${localDates}
+    ${!schools.length || nations.has("England") ? `<h3 class="section">What happens when${localDates ? " in England" : ""}</h3>
+    <div id="plan-timeline"></div>` : ""}`;
 
-  renderDynamic();
+  renderDynamic(schools);
 
-  $$("[data-select]", planView).forEach((b) => b.addEventListener("click", () => selectSchoolFn?.(Number(b.dataset.select))));
-  $$("[data-add]", planView).forEach((b) => b.addEventListener("click", () => addToPlan(Number(b.dataset.add))));
-  $$(".plan-remove", planView).forEach((b) => b.addEventListener("click", () => removeFromPlan(b.dataset.urn)));
-  $$(".plan-move", planView).forEach((b) => b.addEventListener("click", () => moveInPlan(b.dataset.urn, Number(b.dataset.dir))));
-  $$(".plan-sibling", planView).forEach((c) => c.addEventListener("change", () => {
-    whatIf.siblings[c.dataset.urn] = c.checked;
-    if (!c.checked) delete whatIf.siblings[c.dataset.urn];
+  bindPlan("[data-add]", "click", (b) => addToPlan(Number(b.dataset.add)));
+  bindPlan(".plan-retry", "click", (b) => {
+    const urn = Number(b.dataset.urn);
+    retries.add(urn);
+    $("#plan-status").textContent = "Loading…";
+    renderPlan(urn);
+  });
+  bindPlan(".plan-remove", "click", (b) => removeFromPlan(b.dataset.urn));
+  bindPlan(".plan-move", "click", (b) => moveInPlan(b.dataset.urn, Number(b.dataset.dir)));
+  bindPlan(".plan-sibling", "change", (c) => {
+    readPlan();
+    if (!plan.includes(Number(c.dataset.urn))) return renderPlan();
+    if (c.checked) whatIf.siblings[c.dataset.urn] = true;
+    else delete whatIf.siblings[c.dataset.urn];
     saveWhatIf();
     renderPlan();
-  }));
-  $("#plan-band", planView).addEventListener("change", (e) => { whatIf.band = e.target.value; saveWhatIf(); renderPlan(); });
-  $("#plan-demand", planView).addEventListener("input", (e) => {
-    whatIf.demand = Number(e.target.value);
-    saveWhatIf();
-    $("#plan-demand-label", planView).textContent = `${whatIf.demand > 0 ? "+" : ""}${whatIf.demand}%`;
-    renderDynamic();
   });
-  $("#plan-freeing", planView).addEventListener("change", (e) => { whatIf.freeing = e.target.value; saveWhatIf(); renderDynamic(); });
-  $("#plan-search", planView).addEventListener("input", (e) => renderSearchResults(e.target.value));
+  bindPlan("#plan-band", "change", (c) => {
+    readPlan();
+    whatIf.band = c.value;
+    saveWhatIf();
+    renderPlan();
+  });
+  bindPlan("#plan-demand", "input", (c) => {
+    const changed = readPlan();
+    whatIf.demand = Number(c.value);
+    saveWhatIf();
+    if (changed) return renderPlan();
+    for (const school of english) {
+      const cell = $(`[data-chance="${school.urn}"]`, planView);
+      if (cell) cell.innerHTML = chanceHtml(school);
+    }
+    $("#plan-demand-label", planView).textContent = `${whatIf.demand > 0 ? "+" : ""}${whatIf.demand}%`;
+    renderDynamic(planSchools());
+  });
+  bindPlan("#plan-search", "input", (c) => renderSearchResults(c.value));
 
-  // Hide the waiting-list heading when there is nothing above the most likely school.
-  const hasWaiting = Boolean($("#plan-waiting-wrap", planView).innerHTML.trim());
-  $("#plan-waiting-head", planView).hidden = !hasWaiting;
+  const input = $("#plan-search", planView);
+  input.value = query;
+  if (query) renderSearchResults(query);
+  if (focusUrn) $(`.plan-row[data-urn="${focusUrn}"]`, planView)?.focus({ preventScroll: true });
+  for (const urn of retries) {
+    const school = schools.find((s) => s.urn === urn);
+    if (school?.pending) continue;
+    retries.delete(urn);
+    if (school) $("#plan-status").textContent = school.reason === loadFailed ? loadFailed
+      : [school.name, school.reason || "loaded"].filter(Boolean).join(" ");
+  }
+  if (focused) {
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(search.selectionStart, search.selectionEnd, search.selectionDirection);
+  }
 }
 
 function renderSearchResults(query) {
@@ -486,7 +565,7 @@ function renderSearchResults(query) {
   box.innerHTML = matches.length
     ? matches.map((s) => `<div class="plan-match"><span>${esc(s.name)} <span class="muted small">${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""}</span></span><button class="chip" data-add="${s.urn}">Add</button></div>`).join("")
     : `<p class="note">No schools matching “${esc(query.trim())}” are loaded yet — zoom the map or search a postcode nearby first.</p>`;
-  $$("[data-add]", box).forEach((b) => b.addEventListener("click", () => addToPlan(Number(b.dataset.add))));
+  bindPlan("[data-add]", "click", (b) => addToPlan(Number(b.dataset.add)), box);
 }
 
 /* ================================================================== */
@@ -534,9 +613,16 @@ export function initPlanner({ selectSchool }) {
     if (!planView.hidden) renderPlan();
   };
   on("home", refresh);
+  on("laIndex", refresh);
   on("schools", refresh);
   on("shortlist", refresh);
   on("plan", refresh);
+  globalThis.window?.addEventListener("storage", ({ key }) => {
+    if (key != null && !["plan", "planLa", "planNames", "planWhatIf"].includes(key)) return;
+    inMemory = false;
+    readPlan();
+    emit("plan", plan);
+  });
 
   return { render: renderPlan };
 }

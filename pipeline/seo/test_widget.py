@@ -142,7 +142,15 @@ class WidgetTest(unittest.TestCase):
         nginx = (ROOT / "deploy/railway/nginx.conf.template").read_text()
         directives = "\n".join(line for line in nginx.splitlines() if not line.lstrip().startswith("#"))
         self.assertNotRegex(directives.lower(), "x-frame-options|frame-ancestors|access-control-allow-origin")
-        self.assertIn('public, max-age=300', directives)
+
+    def test_widget_script_is_revalidated(self):
+        # Arrange
+        nginx = (ROOT / "deploy/railway/nginx.conf.template").read_text()
+        # Act
+        rules = re.findall(r"^  location ~\* (\S+) \{([^}]*)\}", nginx, re.M)
+        script = next(body for pattern, body in rules if re.search(pattern, "/widget.js", re.I))
+        # Assert
+        self.assertIn('add_header Cache-Control "no-cache";', script)
 
     def test_registry_and_slug_maps_are_revalidated_by_browsers(self):
         # Arrange

@@ -1,5 +1,5 @@
 import { $, $$, esc, fmt, humanize } from "./util.js";
-import { state, load, laFile, admissionsRecords, perIntake, takesBothIntakes, INTAKES, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
+import { state, load, laFile, admissionsRecords, perIntake, takesBothIntakes, intakeLabels, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
 import { elevenPlusNote } from "./eleven_plus.js";
 import { renderAdmissions, reachPill } from "./admissions.js";
 import { ofstedHeadline } from "./ofsted.js";
@@ -20,6 +20,13 @@ let current = null;
 // tab carries over to the next school you open.
 let lastTab = null;
 export const preferredTab = () => lastTab;
+
+on("schools", (codes) => {
+  if (current && codes.includes(current._la) && $("#view-school:not([hidden]) [data-retry-la]")) {
+    $("#view-school .detail-head .pills").insertAdjacentHTML("afterbegin", perIntake(current, (rec) => reachPill(rec, current._dist, current)));
+    showTab(current, "admissions");
+  }
+});
 
 on("shortlist", () => {
   const btn = $("#view-school [data-action=shortlist]");
@@ -111,8 +118,9 @@ async function showTab(s, tab) {
  * follows whichever the family is looking through.
  */
 export function renderIntakes(body, s, records, sources, map = mapApi) {
+  const INTAKES = intakeLabels(s);
   body.innerHTML = `
-    <p class="note">This school takes children into Reception and into Year 7. Each has its own places and its own cut-off.</p>
+    <p class="note">This school takes children into ${INTAKES.primary} and into ${INTAKES.secondary}. Each has its own places and its own cut-off.</p>
     ${records.length > 1 ? `<div class="chips" style="align-items:center"><span class="small muted">Show on the map</span>${records.map((r) => `<button class="chip" data-map-intake="${r.phase}">${INTAKES[r.phase]}</button>`).join("")}</div>` : ""}
     ${Object.entries(INTAKES).map(([phase, intake]) => `<section aria-label="${intake} places"><h2 style="font-size:16px;margin:22px 0 8px">${intake} places</h2><div data-intake="${phase}">${records.some((r) => r.phase === phase) ? "" : `<p class="note">We don't have ${intake} figures for this school.</p>`}</div></section>`).join("")}`;
   const drawings = {};
