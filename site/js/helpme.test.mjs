@@ -239,11 +239,12 @@ test("a council we have no figures for is still told as one", () => {
   page.close();
 });
 
-test("only a chance resting on more than one year is called a safety net", () => {
+test("only a school whose places reached the family in more than one year is very likely, and a safety net", () => {
   // Arrange
   const reached = { max_distance: 2 };
   const one = { years: { 2026: reached } };
   const two = { years: { 2025: reached, 2026: reached } };
+  const newest = { years: { 2021: { max_distance: 0.1 }, 2026: reached } }; // 81%, all of it from 2026
   const list = (admissions) => {
     const page = guide({ home: ENGLISH_HOME, schools: Object.keys(admissions).map((urn) => primary(Number(urn))), admissions: { primary: admissions } });
     for (let i = 0; i < 3; i++) page.next();
@@ -251,12 +252,34 @@ test("only a chance resting on more than one year is called a safety net", () =>
     return page.body.innerHTML;
   };
   // Act
-  const [single, several, both] = [{ 1: one }, { 1: two }, { 1: one, 2: two }].map(list);
+  const [single, several, both, late] = [{ 1: one }, { 1: two }, { 1: one, 2: two }, { 1: newest }].map(list);
   // Assert
   assert.match(single, /from 2026 offers only/);
-  assert.doesNotMatch(single, /is a good safety net/);
-  assert.match(several, /One of these is a good safety net/);
-  assert.match(both, /For a safety net, pick one without a single year beside its chance/);
+  assert.match(late, /81% chance/);
+  for (const page of [single, late]) {
+    assert.match(page, /Good chance, going by one year/);
+    assert.doesNotMatch(page, /Very likely|is a good safety net/);
+  }
+  assert.match(several, /Very likely.*One of these is a good safety net/);
+  assert.doesNotMatch(several, /going by one year/);
+  assert.match(both, /Very likely.*Primary 2.*Good chance, going by one year.*Primary 1/s);
+});
+
+test("a school for girls or for boys says so in the guide", () => {
+  // Arrange
+  const rec = { years: { 2025: { max_distance: 2 }, 2026: { max_distance: 2 } } };
+  const schools = [secondary(1, { gender: "Girls" }), secondary(2, { gender: "Mixed" }), secondary(3, { gender: null })];
+  const page = guide({ home: ENGLISH_HOME, schools, admissions: { secondary: { 1: rec, 2: rec, 3: rec } } });
+  page.next();
+  page.choose("secondary");
+  // Act
+  page.next();
+  page.next();
+  // Assert
+  const lines = [...page.body.innerHTML.matchAll(/<strong>(Secondary \d)<\/strong>\s*<span>([^<]*)/g)].map(([, name, line]) => `${name}: ${line}`);
+  assert.match(lines.find((line) => line.startsWith("Secondary 1")), /Example · Girls · /);
+  assert.doesNotMatch(lines.filter((line) => !line.startsWith("Secondary 1")).join(), /Mixed|null|Girls/);
+  page.close();
 });
 
 test("the nation a family names belongs to that home: the next one is asked about again", () => {

@@ -91,7 +91,7 @@ export function renderList(onSelect) {
   $("#list-summary").innerHTML = state.home && !awayFromHome
     ? `${matching.filter((s) => s._dist != null && s._dist <= 5).length} schools within 5 miles of ${esc(state.home.label)}, nearest first${rows.length > MAX_ROWS ? ` (showing the closest ${MAX_ROWS})` : ""}.${leftOut}`
     : awayFromHome
-      ? `${rows.length ? `${rows.length} schools where you're looking${rows.length > MAX_ROWS ? ` (showing ${MAX_ROWS})` : ""}.` : "Still loading schools for this area — zoom in a little if nothing appears."} <button type="button" class="link-btn" data-action="home-view">Back to ${esc(state.home.label)}</button>${leftOut}`
+      ? `${rows.length ? `${rows.length} schools where you're looking${rows.length > MAX_ROWS ? ` (showing ${MAX_ROWS})` : ""}.` : state.schools.some((s) => s.lat != null && bounds.contains([s.lat, s.lon])) ? "None of the schools we've loaded here match your filters." : "Still loading schools for this area — zoom in a little if nothing appears."} <button type="button" class="link-btn" data-action="home-view">Back to ${esc(state.home.label)}</button>${leftOut}`
       : `${rows.length} schools in this map view${rows.length > MAX_ROWS ? ` (showing ${MAX_ROWS})` : ""}. Search a postcode to sort them by distance and see your chances.`;
 
   $("#school-list").innerHTML = shown.length

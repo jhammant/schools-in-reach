@@ -350,6 +350,31 @@ test("an area where every school's places reached far still has its map key and 
   assert.doesNotMatch(readout.innerHTML, /busy/); // there are none here
 });
 
+test("where the colours stop before a school's furthest places, the map doesn't say that it has no figures", () => {
+  // Arrange: a third of the places reached five miles, the others less than half a mile.
+  const figures = { long: { A: 0.4, B: 0.4, C: 5 }, short: { A: 0.4, B: 0.4, C: 0.4 } };
+  const s = school(43, { lat: 51.5 + 1 / 69.05 }); // a mile from home
+  state.schools = [s];
+  state.byUrn.set(43, s);
+  state.home = HOME;
+  setCatchmentPhase("primary");
+  const { panel, readout } = fakeMap();
+  const say = (max_distance) => {
+    state.laData.set("999", { admissions: { primary: { 43: { years: { 2026: { max_distance } } } } } });
+    renderCatchments();
+    return readout.innerHTML;
+  };
+  // Act
+  const [long, short] = [say(figures.long), say(figures.short)];
+  state.home = null;
+  state.schools = [];
+  // Assert
+  assert.match(long, /The colours stop before this spot, but places at a school nearby have reached this far/);
+  assert.doesNotMatch(long, /We don't have past admissions figures/);
+  assert.match(short, /We don't have past admissions figures for this area yet/);
+  assert.match(panel.innerHTML, /No colour: no figures, or further out than we colour/);
+});
+
 test("the About page names offer day as the code works it out", async () => {
   const { readFile } = await import("node:fs/promises");
   const about = await readFile(new URL("../about.html", import.meta.url), "utf8");
@@ -375,9 +400,11 @@ test("a year that didn't go by distance is no evidence about distance", () => {
   assert.match(page(rec).html, /in 1 of 1 years/);
 });
 
-test("a history of bands is counted in band-years whichever year is chosen", () => {
+test("a history of bands is counted band by band, in plain words, whichever year is chosen", () => {
   const rec = { years: { 2025: { max_distance: { A: 2, B: 2 } }, 2026: { max_distance: 2 } } };
-  assert.match(page(rec).html, /in 3 of 3 band-years/);
+  const { html } = page(rec);
+  assert.match(html, /in 3 of 3 cases, counting each band in each year separately \(2025 A, 2025 B, 2026\)\./);
+  assert.doesNotMatch(html, /band-year/);
 });
 
 test("a waiting-list sum that needs more places than anyone applied for isn't shown", () => {
