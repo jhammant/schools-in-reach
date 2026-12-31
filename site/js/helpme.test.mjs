@@ -138,6 +138,24 @@ test("a search that a newer one replaced isn't told as a wrong postcode", async 
   page.close();
 });
 
+test("a postcode service that is down isn't told as a wrong postcode, a wrong postcode still is", async () => {
+  for (const [applyPostcode, words] of [
+    [async (_, explain) => { explain("The postcode service didn't respond. Please try again."); return false; }, /^The postcode service didn't respond\. Please try again\.$/],
+    [async () => false, /^We couldn't find that postcode\. Check it and try again\.$/],
+  ]) {
+    // Arrange
+    const page = guide({ applyPostcode });
+    const said = page.field("#helpme-msg");
+    page.field("#helpme-postcode").value = "EX1 1AA";
+    // Act
+    page.field("#helpme-form").dispatchEvent(new Event("submit"));
+    await new Promise(setImmediate);
+    // Assert
+    assert.match(said.textContent, words);
+    page.close();
+  }
+});
+
 test("a home whose nation isn't known is asked for, and gets that nation's guide", () => {
   // Arrange
   const page = guide({ home: { lat: 55.9, lon: -4, label: "your pin" } });

@@ -371,11 +371,13 @@ export function outcomeHtml(schools, intake) {
   const blocker = choices.find((row) => row.p == null);
   const complete = !blocker && choices.length > 0;
   const outcomes = complete ? [...rows, { label: "none of these", p: none }] : rows;
+  const together = none > 0 && choices.filter((row) => row.chance > 0).length > 1
+    ? " We count each school's chance on its own. Schools near each other can fill up in the same year, so the real chance of none can be higher." : "";
   const list = `<ul class="plan-outcome-list">
     ${outcomes.map((row) => {
       const label = esc(row.label);
       if (row.skipped) return `<li>${label} — ${row.reason}</li>`;
-      if (row.p != null) return `<li><strong>${percentage(row.p, 1)}</strong> — ${label} (${friendlyOdds(row.p)})${row.basis ? ` ${row.basis}` : ""}${row.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.</span>`}</li>`;
+      if (row.p != null) return `<li><strong>${percentage(row.p, 1)}</strong> — ${label} (${friendlyOdds(row.p)})${row.basis ? ` ${row.basis}` : ""}${row.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.${together}</span>`}</li>`;
       const name = blocker.school.name ? ` (${esc(blocker.school.name)})` : "";
       const reason = row === blocker ? row.reason
         : `Depends on your ${ordinal(blocker.rank)} choice${name}, which we can't estimate.`;
@@ -456,6 +458,9 @@ function renderPlan(retryUrn) {
   const home = state.home;
   const english = loaded.filter(inEngland);
   const showAdvice = english.some(onCouncilForm);
+  // A junior school from seven, say, or a school from thirteen.
+  const otherAge = english.length > 0 && english.length === schools.length
+    && english.every((s) => onCouncilForm(s) && Object.keys(INTAKES).every((phase) => outsideIntake(s, phase)));
   const livesIn = homeNation(home) || state.livesIn;
   // An empty plan goes by the family's home.
   const nations = new Set(schools.length ? schools.map(schoolNation) : [livesIn || "England"]);
@@ -526,6 +531,7 @@ function renderPlan(retryUrn) {
     ${localDates}
     ${nations.has("England") ? `<h3 class="section">What happens when${localDates || !schools.length ? " in England" : ""}</h3>
     ${showAdvice || !schools.length ? "" : `<p>These dates are for Reception and Year 7 places at state schools.</p>`}
+    ${otherAge ? `<p>These dates are for Reception and Year 7 places. ${english.length === 1 ? "The school in your plan takes" : "The schools in your plan take"} children in at another age, so ask the school or your council when to apply.</p>` : ""}
     <div id="plan-timeline"></div>` : ""}`;
 
   renderDynamic(schools);

@@ -1670,3 +1670,44 @@ test("a school whose record has no years is still in the plan, without an estima
     assert.match(view.markup, /School 3.*No distance figures/s);
   }
 });
+
+test("the chance of none says that schools near each other can fill up in the same year, once two chances count", async (t) => {
+  // Arrange
+  const note = /none of these.*We count each school's chance on its own\. Schools near each other can fill up in the same year, so the real chance of none can be higher\./s;
+  const { find, tab } = await savedPlan(t, [7, 3]);
+  const { primary } = state.laData.get("900").admissions;
+  primary[3] = primary[7]; // one of its two bands reaches this home
+  // Act
+  tab.click();
+  const two = find("#plan-outcome").innerHTML;
+  const one = (await savedPlan(t, [7])).find("#plan-outcome").innerHTML;
+  const certain = (await savedPlan(t, [7, 3])).find("#plan-outcome").innerHTML; // school 3 reaches every home as near as this
+  // Assert
+  assert.match(two, /25\.0%<\/strong> — none of these/);
+  assert.match(two, note);
+  assert.match(one, /50\.0%<\/strong> — none of these/);
+  for (const html of [one, certain]) assert.doesNotMatch(html, /can fill up in the same year/);
+});
+
+test("a plan of schools that start at another age says whom the dates are for, and keeps them", async (t) => {
+  // Arrange
+  const { view, find, tab } = await savedPlan(t, [2]);
+  const note = /These dates are for Reception and Year 7 places\. The schools? in your plan takes? children in at another age, so ask the school or your council when to apply\./;
+  const shown = (phase, low, high, more = {}) => {
+    Object.assign(state.byUrn.get(2), { phase, age_low: low, age_high: high, _class: classify({ phase, type: phase }), ...more });
+    tab.click();
+    checkTimetable({ view, find });
+    return note.test(view.markup);
+  };
+  // Act and assert
+  assert.equal(shown("Primary", 7, 11), true);
+  assert.equal(shown("Secondary", 13, 18), true);
+  assert.equal(shown("Primary", 4, 11), false);
+  assert.equal(shown("Secondary", 11, 18), false);
+  assert.equal(shown("Special", 7, 11), false); // has its own words
+  shown("Primary", 7, 11);
+  emit("plan", []);
+  find("[data-add]").dataset.add = "3";
+  find("[data-add]").click(); // a school with a Reception class beside the junior school
+  assert.doesNotMatch(view.markup, note);
+});
