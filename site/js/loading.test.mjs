@@ -9,6 +9,8 @@ import { councilNotice } from "./admissions.js";
 import { renderLeague } from "./league.js";
 import { initMap } from "./map.js";
 import { renderSchool } from "./school.js";
+import { renderArea } from "./area.js";
+import { renderShortlist } from "./shortlist.js";
 
 const nextTurn = () => new Promise(setImmediate);
 const settle = async () => { for (let i = 0; i < 5; i++) await nextTurn(); };
@@ -441,4 +443,112 @@ test("a retry button in the status line isn't cut off on a phone", async () => {
   context.status("Looking up postcode…");
   assert.equal(line.classList.get("has-button"), false);
   assert.match(css, /\.search-status:not\(:empty\) \{[^}]*nowrap[^}]*\}\s*\.search-status\.has-button \{ white-space: normal; \}/);
+});
+
+test("a postcode service that is down is told as that, a postcode that doesn't exist as a wrong one", async () => {
+  for (const [replies, blamed] of [[[503, 503], false], [[500, 404], false], [["offline"], false], [[404, 404], true]]) {
+    // Arrange
+    const { context, answers, said } = await search();
+    const reasons = [];
+    // Act
+    const looking = context.applyPostcode("EX1 1AA", (why) => reasons.push(why));
+    for (const status of replies) {
+      const reply = answers.get("EX11AA");
+      if (status === "offline") reply.reject(new Error("offline"));
+      else reply.resolve({ ok: false, status });
+      await nextTurn();
+    }
+    // Assert
+    assert.equal(await looking, false);
+    assert.match(said.at(-1), blamed ? /Check the postcode/ : /^The postcode service didn't respond\. Please try again\.$/);
+    assert.deepEqual(reasons, blamed ? [] : [said.at(-1)]);
+  }
+});
+
+test("when no council list arrives the page says so, and Try again works as often as it is needed", async () => {
+  // Arrange
+  const source = await readFile(new URL("app.js", import.meta.url), "utf8");
+  const start = source.indexOf("  const las = await loadLaIndex();");
+  const said = [];
+  const waiting = [];
+  const index = { las: [], laIndexFailed: true, arrives: [] };
+  let button;
+  const context = vm.createContext({
+    state: index,
+    status(html) { said.push(html); button = html.includes("<button") ? new EventTarget() : null; },
+    $: () => button,
+    on: (_, heard) => waiting.push(heard),
+    async loadLaIndex() { index.las = index.arrives; waiting.forEach((heard) => heard()); return index.las; },
+  });
+  let started = false;
+  vm.runInContext(`(async () => {${source.slice(start, source.indexOf('  on("home"', start))}})()`, context).then(() => { started = true; });
+  await settle();
+  // Act
+  const first = said.at(-1);
+  button?.dispatchEvent(new Event("click"));
+  await settle();
+  const second = said.at(-1);
+  const early = started;
+  index.laIndexFailed = false; // the lists arrived, with nothing in them
+  waiting.forEach((heard) => heard());
+  await settle();
+  const empty = said.at(-1);
+  index.laIndexFailed = true;
+  waiting.forEach((heard) => heard());
+  await settle();
+  index.arrives = [{ la_code: "1" }];
+  button?.dispatchEvent(new Event("click"));
+  await settle();
+  // Assert
+  for (const words of [first, second]) assert.match(words, /We couldn't load the list of councils\. Check your connection\. <button [^>]*>Try again<\/button>/);
+  assert.equal(empty, "School data is still being prepared. Please check back shortly.");
+  assert.equal(early, false);
+  assert.equal(started, true);
+  assert.equal(said.at(-1), "");
+});
+
+test("a link on the shortlist names the school's council", () => {
+  // Arrange
+  const { root } = view();
+  state.laByCode.set("938", { name: "Example" });
+  state.byUrn.set(93801, { urn: 93801, name: "The starred school", _la: "938", _class: { group: "primary" } });
+  state.shortlist = new Set([93801]);
+  // Act
+  renderShortlist(() => {});
+  state.shortlist = new Set();
+  // Assert
+  assert.equal(new URLSearchParams(root.innerHTML.match(/href="#([^"]*)"/)[1]).get("la"), "938");
+});
+
+test("the Area page never shows the council a family has moved on from", async () => {
+  // Arrange
+  const { root } = view();
+  emptyMap();
+  const other = { classList: { remove() {} } }; // the parts filled in later
+  document.querySelector = (selector) => (selector === "#view-area" ? root : other);
+  for (const [code, name] of [["939", "Before"], ["940", "After"]]) {
+    state.laByCode.set(code, { la_code: code, name });
+    state.laByDistrict.set(`D${code}`, code);
+  }
+  const slow = Promise.withResolvers();
+  globalThis.fetch = async (url) => {
+    if (url.includes("/939/")) await slow.promise;
+    return { ok: false, status: 404 };
+  };
+  root.innerHTML = "The council before";
+  // Act
+  state.home = { lat: 51, lon: 0, districtCode: "D939" };
+  const before = renderArea();
+  const meanwhile = root.innerHTML;
+  state.home = { lat: 52, lon: 0, districtCode: "D940" };
+  await renderArea();
+  const after = root.innerHTML;
+  slow.resolve();
+  await before;
+  await settle();
+  state.home = null;
+  // Assert
+  assert.match(meanwhile, /Loading…/);
+  assert.match(after, />After</);
+  assert.equal(root.innerHTML, after);
 });

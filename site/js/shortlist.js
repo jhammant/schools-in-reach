@@ -33,7 +33,7 @@ export function renderShortlist(onSelect) {
   root.innerHTML = `
     <div style="overflow-x:auto">
       <table>
-        <thead><tr><th></th>${schools.map((s) => `<th><a href="#school=${s.urn}" data-urn="${s.urn}">${esc(s.name)}</a><br><button class="back small" data-remove="${s.urn}">Remove</button> ${planButton(s)}</th>`).join("")}</tr></thead>
+        <thead><tr><th></th>${schools.map((s) => `<th><a href="#school=${s.urn}&la=${esc(s._la)}" data-urn="${s.urn}">${esc(s.name)}</a><br><button class="back small" data-remove="${s.urn}">Remove</button> ${planButton(s)}</th>`).join("")}</tr></thead>
         <tbody>${rows.map(([label, f]) => `<tr><th>${label}</th>${schools.map((s) => `<td>${f(s)}</td>`).join("")}</tr>`).join("")}</tbody>
       </table>
     </div>

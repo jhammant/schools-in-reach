@@ -38,6 +38,7 @@ const isDecile = (k) => /decile/.test(k);
 const SEQ = ["--seq-1", "--seq-2", "--seq-3", "--seq-4", "--seq-5", "--seq-6", "--seq-7"];
 
 let areaLa = null;
+let areaTurn = 0;
 
 /** The council to profile: the one at your pin, else the one at the map centre. */
 function currentAreaLa() {
@@ -50,11 +51,13 @@ function currentAreaLa() {
 
 export async function renderArea() {
   const root = $("#view-area");
+  const turn = ++areaTurn;
   const la = currentAreaLa();
   if (la !== areaLa) {
     // Council-specific overlays belong to the previous council: drop them.
     ["nurseries", "pois", "shade"].forEach((name) => { layers[name]?.remove(); delete layers[name]; active.delete(name); });
     areaLa = la;
+    root.innerHTML = '<p class="note">Loading…</p>';
   }
   const [lsoa, pois, transport, envLayers, nurseries] = await Promise.all([
     la ? laFile(la, "lsoa.geojson") : null,
@@ -63,6 +66,7 @@ export async function renderArea() {
     load("england/env_layers.json"),
     la ? laFile(la, "nurseries.json") : null,
   ]);
+  if (turn !== areaTurn) return; // the family has moved on to another place meanwhile
   const measureKeys = lsoa?.features?.length
     ? Object.keys(lsoa.features[0].properties).filter((k) => typeof lsoa.features[0].properties[k] === "number" && !/rank$/.test(k))
     : [];

@@ -313,9 +313,10 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
         const value = $("#helpme-postcode", body).value.trim();
         if (!value) { msg.textContent = "Type a postcode first."; return; }
         msg.textContent = "Looking it up…";
-        const ok = await applyPostcode(value);
+        let why = "We couldn't find that postcode. Check it and try again.";
+        const ok = await applyPostcode(value, (text) => { why = text; });
         if (ok) { if (step === 0) { step = 1; render(); } } // the family may have moved on while the schools loaded
-        else if (ok === false) { msg.textContent = "We couldn't find that postcode. Check it and try again."; }
+        else if (ok === false) { msg.textContent = why; }
       });
       wireLocate($("#helpme-locate", body), {
         input: $("#helpme-postcode", body),

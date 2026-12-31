@@ -182,7 +182,7 @@
 <script type="module">
   import { hasClosed, showByDate } from "./js/deadlines.js";
   import { SITE, store, esc } from "./js/util.js";
-  import { state, load, loadLaIndex, laForDistrict } from "./js/state.js";
+  import { state, load, loadLaIndex, laForDistrict, classify } from "./js/state.js";
   import { wireLocate, savedHome } from "./js/locate.js";
 
   showByDate();
@@ -246,20 +246,24 @@
     const byUrn = new Map();
     files.forEach(([code, d]) => ((d?.schools) || []).forEach((s) => byUrn.set(Number(s.urn), { ...s, _la: code })));
 
-    const rows = plan.map((urn, i) => {
+    // Special schools, nurseries, sixth forms and fee-paying schools take children in their own way.
+    const ownWay = plan.map((urn) => byUrn.get(urn)).filter((s) => s && (classify(s).independent || ["special", "nursery", "post16"].includes(classify(s).group)));
+    const onForm = plan.filter((urn) => !ownWay.includes(byUrn.get(urn)));
+
+    const rows = onForm.map((urn) => {
       const s = byUrn.get(urn);
       const council = s ? (byCode.get(String(s._la))?.name || "") : "";
       const elsewhere = council && homeCouncil && council !== homeCouncil;
       return `<li><strong>${esc(s?.name || `School ${urn}`)}</strong>${council ? ` — ${esc(council)}` : ""}${elsewhere ? ` <span class="muted">(change the Local Authority dropdown to ${esc(council)} when you add it)</span>` : ""}</li>`;
     }).join("");
 
-    const outside = plan.filter((urn) => {
+    const outside = onForm.filter((urn) => {
       const s = byUrn.get(urn);
       const council = s ? (byCode.get(String(s._la))?.name || "") : "";
       return council && homeCouncil && council !== homeCouncil;
     }).length;
 
-    yoursBody.innerHTML = `
+    yoursBody.innerHTML = (ownWay.length ? `<p>Not on the council's form: <strong>${ownWay.map((s) => esc(s.name)).join(", ")}</strong>. Ask ${ownWay.length === 1 ? "this school" : "each of these schools"} how to apply.</p>` : "") + (onForm.length ? `
       <p>You apply through <strong>${esc(homeCouncil || "your council")}</strong> ${closed ? `(the deadline was <strong>${esc(deadline)}</strong>, so apply now)` : `by <strong>${esc(deadline)}</strong>`}, listing these in this order:</p>
       <ol class="plan-list">${rows}</ol>
       ${outside ? `<p class="muted-note">${outside === 1 ? "One of these is" : `${outside} of these are`} run by another council. That's fine: they go on the same form, you just switch the Local Authority dropdown when adding them.</p>` : ""}
@@ -268,7 +272,7 @@
         <li>Any supplementary forms sent to the schools themselves</li>
         <li>Test registrations done, if any of these test</li>
         <li>Application submitted, and the confirmation email arrived</li>
-      </ul>`;
+      </ul>` : "");
     yours.hidden = false;
   }
 

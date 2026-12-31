@@ -45,8 +45,8 @@ const ICON_PLAN = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3"
 export function initWelcome({ applyPostcode, applyHome, explore }) {
   const d = nextDeadline(new Date());
   const deadlineText = d.phase === "secondary"
-    ? `Applying for September ${d.entryYear}? Secondary deadline: ${fmtDate(d.date)}`
-    : `Applying for September ${d.entryYear}? Reception deadline: ${fmtDate(d.date)}`;
+    ? `Applying in England for September ${d.entryYear}? Secondary deadline: ${fmtDate(d.date)}`
+    : `Applying in England for September ${d.entryYear}? Reception deadline: ${fmtDate(d.date)}`;
 
   const wrap = document.createElement("div");
   wrap.className = "welcome";
@@ -173,9 +173,10 @@ export function initWelcome({ applyPostcode, applyHome, explore }) {
     const value = postcode.value.trim();
     if (!value) { showError("Type a postcode first."); return; }
     showError("");
-    const ok = await applyPostcode(value);
+    let why = "We couldn't find that postcode. Check it and try again.";
+    const ok = await applyPostcode(value, (text) => { why = text; });
     if (ok) close();
-    else if (ok === false) showError("We couldn't find that postcode. Check it and try again.");
+    else if (ok === false) showError(why);
   });
 
   wireLocate(wrap.querySelector('[data-action="locate"]'), {

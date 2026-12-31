@@ -208,6 +208,8 @@ async function lookupPostcode(raw) {
     const { result } = await outcode.json();
     return { lat: result.latitude, lon: result.longitude, postcode: result.outcode, label: `${result.outcode} (district centre)`, district: only(result.admin_district), country: only(result.country), precision: "outcode" };
   }
+  // A postcode that doesn't exist is a 404. A fault of the service says nothing about the postcode.
+  if (Math.max(full.status, outcode.status) >= 500) throw new Error("The postcode service failed");
   return null;
 }
 
@@ -256,8 +258,11 @@ function showHomeStatus(home, la) {
   );
 }
 
-/** Look up a postcode and set it as home (shared by the search box and the welcome screen). Null: something newer came first. */
-async function applyPostcode(value) {
+/**
+ * Look up a postcode and set it as home (shared by the search box and the welcome screen). Null: something newer came first.
+ * `explain` gets the reason when it failed for another reason than a wrong postcode.
+ */
+async function applyPostcode(value, explain) {
   const raw = String(value ?? "").trim();
   if (!raw) return false;
   dropLocation();
@@ -281,7 +286,9 @@ async function applyPostcode(value) {
     return true;
   } catch {
     if (turn !== homeTurn) return null;
-    status("The postcode service didn't respond. Please try again.");
+    const why = "The postcode service didn't respond. Please try again.";
+    status(why);
+    explain?.(why);
     return false;
   }
 }
@@ -392,9 +399,14 @@ async function main() {
 
   const las = await loadLaIndex();
   if (!las.length) {
-    status("School data is still being prepared. Please check back shortly.");
-    // A parent can retry the index from a saved plan.
-    await new Promise((resolve) => on("laIndex", () => { if (state.las.length) resolve(); }));
+    while (!state.las.length) {
+      if (state.laIndexFailed) {
+        status('We couldn\'t load the list of councils. Check your connection. <button class="chip">Try again</button>');
+        $("#search-status button").addEventListener("click", () => { status("Loading…"); loadLaIndex({ retry: true }); });
+      } else status("School data is still being prepared. Please check back shortly.");
+      await new Promise((resolve) => on("laIndex", resolve)); // from this button, or from a saved plan's
+    }
+    status("");
   }
 
   on("home", () => {

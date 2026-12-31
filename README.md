@@ -29,7 +29,8 @@ site that serves it.
   Elsewhere in the UK, choose primary or secondary, see who gives the dates
   and find nearby schools.
 - **My plan.** Rank up to six schools. The English timetable stays visible unless
-  every school is known to be outside England. Each other nation in the plan
+  every school is known to be outside England. A plan of schools that all start at
+  another age, such as junior schools, says that the dates are for Reception and Year 7. Each other nation in the plan
   has its own guidance. Only English schools count towards offer-day estimates.
   Reception and Year 7 use separate figures and keep your original ranks.
   Each school shows its estimate or explains why one is unavailable. Your band
