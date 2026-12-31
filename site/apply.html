@@ -133,7 +133,7 @@
     <li>
       <h2>Put them in your true order of preference</h2>
       <p>Schools are never told where you ranked them. Every school decides who it would admit using its own rules, and you're offered the highest-ranked one that would take you. So rank them the way you actually feel, and don't leave a favourite off because it looks like a long shot.</p>
-      <p>Do make sure at least one is a school you're likely to be offered. If none of your choices can offer a place, the council allocates the nearest school with space, and you don't get to choose it.</p>
+      <p>Do make sure at least one is a school you're likely to be offered. If none of your choices can offer a place, the council usually allocates the nearest school with space, and you don't get to choose it.</p>
     </li>
 
     <li>
@@ -263,9 +263,14 @@
       return council && homeCouncil && council !== homeCouncil;
     }).length;
 
+    // Perhaps two children's schools. The register can be behind on whom a school takes, so none is left out.
+    const groups = onForm.map((urn) => byUrn.get(urn)).filter(Boolean).map((s) => classify(s).group);
+    const bothPhases = groups.includes("primary") && groups.includes("secondary");
+
     yoursBody.innerHTML = (ownWay.length ? `<p>Not on the council's form: <strong>${ownWay.map((s) => esc(s.name)).join(", ")}</strong>. Ask ${ownWay.length === 1 ? "this school" : "each of these schools"} how to apply.</p>` : "") + (onForm.length ? `
       <p>You apply through <strong>${esc(homeCouncil || "your council")}</strong> ${closed ? `(the deadline was <strong>${esc(deadline)}</strong>, so apply now)` : `by <strong>${esc(deadline)}</strong>`}, listing these in this order:</p>
       <ol class="plan-list">${rows}</ol>
+      ${bothPhases ? `<p>This list has both primary and secondary schools. If they're for two children, each child needs a form of their own. The date here is for ${dates.label} places.</p>` : ""}
       ${outside ? `<p class="muted-note">${outside === 1 ? "One of these is" : `${outside} of these are`} run by another council. That's fine: they go on the same form, you just switch the Local Authority dropdown when adding them.</p>` : ""}
       <ul class="check">
         <li>Address and date of birth checked</li>

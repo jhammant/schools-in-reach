@@ -1497,7 +1497,7 @@ for (const [name, criteria, counts] of [
   ["an empty entry before it", [null, siblings(9)], true],
   ["an empty entry after zero", [siblings(0), null, undefined], false],
 ]) {
-  test(`a council's sibling row is called a count only with a number in it (${name})`, async (t) => {
+  test(`a council's sibling row is called a count only with a number in it, else the 95% rests on an assumption (${name})`, async (t) => {
     // Arrange
     const { view, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
     state.byUrn.get(3)._dist = 2;
@@ -1507,9 +1507,42 @@ for (const [name, criteria, counts] of [
     // Assert
     assert.match(view.markup, /95% · sibling/);
     assert.equal(/council's table counts/.test(view.markup), counts);
-    assert.doesNotMatch(view.markup, /if siblings come first/);
+    assert.equal(/if siblings come first here, as at most schools/.test(view.markup), !counts);
   });
 }
+
+for (const allocation of ["catchment_then_distance", "random_by_zone"]) {
+  test(`a sibling row without a number isn't told as the council's count (${allocation})`, async (t) => {
+    // Arrange
+    const { view, find, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+    Object.assign(state.laData.get("900").admissions.primary[3].years[2026], { allocation, criteria: [{ label: "Sibling", total: null }] });
+    // Act
+    tab.click();
+    // Assert
+    for (const html of [view.markup, find("#plan-outcome").innerHTML]) {
+      assert.match(html, /95.*if siblings come first here, as at most schools/s);
+      assert.doesNotMatch(html, /council's table counts/);
+    }
+  });
+}
+
+test("words about a school's own chance don't stand beside a lower choice's smaller one", async (t) => {
+  // Arrange and act: a sibling at each school, and school 3 reached every home as near as this.
+  const { view, find } = await savedPlan(t, [1, 3], {}, { siblings: { 1: true, 3: true } });
+  // Assert
+  assert.match(view.markup, /data-chance="3"><span class="pill"[^>]*>99%\+<\/span> <span class="small muted">by distance alone, already more than we'd give a sibling/);
+  assert.match(find("#plan-outcome").innerHTML, /5\.0%<\/strong> — your 2nd choice/);
+  assert.doesNotMatch(find("#plan-outcome").innerHTML, /by distance alone/);
+});
+
+test("the plan names what doesn't come from past years, and who counts as a sibling", async (t) => {
+  // Arrange and act
+  const { view, find } = await savedPlan(t, [7]);
+  // Assert
+  assert.match(view.markup, /an estimate from past years, or our own assumption for a sibling/);
+  assert.match(view.markup, /class="plan-sibling"[^>]*> sibling still at this school when your child starts</);
+  assert.match(find("#plan-outcome").innerHTML, /none of these.*the council then usually offers the nearest school with space/s);
+});
 
 test("a sibling tick never lowers the chance", async (t) => {
   // Arrange

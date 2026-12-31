@@ -1,6 +1,6 @@
 import { cssVar, esc, MILE } from "./util.js";
 import { state, admissionsFor, isFaithSchool, matchesPhase } from "./state.js";
-import { usableYear, countedGroups, limits, yearsText, chanceModel, chanceAt, CHANCE_CLASSES, chanceClass, heatBands } from "./admissions.js";
+import { usableYear, latestYear, countedGroups, limits, yearsText, chanceModel, chanceAt, CHANCE_CLASSES, chanceClass, heatBands } from "./admissions.js";
 import { getMap, heatShapes } from "./map.js";
 
 /* global L */
@@ -42,6 +42,8 @@ export function catchmentFor(school) {
   const year = usableYear(rec);
   const y = rec.years[year];
   if (!y || y.allocation === "random_by_zone") return { year, kind: "lottery" };
+  // A catchment area or a fixed point decides there. A school with a test can have places that go by distance too.
+  if ([y, rec.years[latestYear(rec)]].some(({ allocation }) => ["catchment_then_distance", "nodal_point"].includes(allocation))) return { year, kind: "rule" };
   if (y.non_preference_offers > 0) return { year, kind: "spare" };
   const reached = countedGroups(rec, y).map((g) => limits(y)[g]).filter((v) => v != null);
   const vals = reached.filter((v) => v <= MAX_MEANINGFUL_MILES);
@@ -146,7 +148,7 @@ function updateControl(summary) {
         : `<div class="seg seg-2">${seg("data-lines-scope", "covers", state.home ? "Schools that reach you" : "Nearest schools", ui.linesScope === "covers")}${seg("data-lines-scope", "all", "Every school", ui.linesScope === "all")}</div>
            <div class="catch-key"><span class="key-fill" style="background:${color}33;border-color:${color}"></span>${ui.phase === "secondary" ? "Offered a place in every band" : "Offered a place on distance"} ${summary.to ? `(${summary.to})` : ""}</div>
            ${ui.phase === "secondary" ? `<div class="catch-key"><span class="key-dash" style="border-color:${color}"></span>Offered in at least one band</div>` : ""}
-           <div class="catch-note">${summary.count ? `Each ring is one school: how far its places reached in its newest figures (${summary.to}). ` : "No school here has a distance we can draw. "}${summary.hidden ? `Showing ${summary.count} of ${summary.count + summary.hidden}. ` : `Showing ${summary.count}. `}${state.home ? "Bold rings cover your pin." : "Search a postcode to see which cover you."} No ring means a school had room for everyone, reached further than ${MAX_MEANINGFUL_MILES} miles, went by random draw, or has no figure here.</div>`;
+           <div class="catch-note">${summary.count ? `Each ring is one school: how far its places reached in its newest figures (${summary.to}). ` : "No school here has a distance we can draw. "}${summary.hidden ? `Showing ${summary.count} of ${summary.count + summary.hidden}. ` : `Showing ${summary.count}. `}${state.home ? "Bold rings cover your pin." : "Search a postcode to see which cover you."} No ring means a school had room for everyone, reached further than ${MAX_MEANINGFUL_MILES} miles, went by random draw, a catchment area or a fixed point, or has no figure here.</div>`;
     body = views + key;
   }
   div.innerHTML = `<button type="button" class="catch-title" aria-expanded="${div.classList.contains("collapsed") ? "false" : "true"}">Catchment areas</button><div class="seg">${seg("data-catch", "secondary", "Secondary", ui.phase === "secondary")}${seg("data-catch", "primary", "Primary", ui.phase === "primary")}${seg("data-catch", "off", "Off", ui.phase === "off")}</div>${body}`;

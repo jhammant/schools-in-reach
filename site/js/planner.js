@@ -192,14 +192,16 @@ function estimateFor(school, intake) {
   const byDistance = school._dist == null ? null : chanceAt(scaled, school._dist);
   // A sibling never makes a place less likely than the distance alone does.
   if (sibling && (priority || model?.kind === "distance") && !(byDistance > SIBLING_CHANCE)) {
-    return { chance: SIBLING_CHANCE, sibling: true, basis: priority ? siblingCounted : published ? "" : siblingAssumed, own: counted && siblingCounted };
+    return { chance: SIBLING_CHANCE, sibling: true, basis: !counted ? siblingAssumed : priority ? siblingCounted : "", own: counted && siblingCounted };
   }
   if (model?.kind === "rule") return { chance: null, reason: model.rule.pill + (sibling ? `. ${siblingRule}` : ""), note: model.rule.note };
   if (model?.kind === "lottery") return { chance: null, reason: `Places by random draw${sibling ? `. ${siblingRule}` : ""}` };
   if (model?.kind !== "distance") return { chance: null, reason: faith ? siblingFaith : sibling ? siblingNoFigures : model?.faithOnly ? faithOnly : noFigures };
   if (byDistance == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
-  const words = (offers) => [sibling && "by distance alone, already more than we'd give a sibling", offers, bandNote(rec)].filter(Boolean).join(", ");
-  return { chance: probability(byDistance), basis: words(model.basis), own: words(basisText(model)) };
+  const words = (...parts) => [...parts, bandNote(rec)].filter(Boolean).join(", ");
+  // About this school's own chance, so not for the list of outcomes, where a lower choice has a smaller one.
+  const already = sibling && "by distance alone, already more than we'd give a sibling";
+  return { chance: probability(byDistance), basis: words(model.basis), own: words(already, basisText(model)) };
 }
 
 const inEngland = (school) => schoolNation(school) === "England";
@@ -377,7 +379,7 @@ export function outcomeHtml(schools, intake) {
     ${outcomes.map((row) => {
       const label = esc(row.label);
       if (row.skipped) return `<li>${label} — ${row.reason}</li>`;
-      if (row.p != null) return `<li><strong>${percentage(row.p, 1)}</strong> — ${label} (${friendlyOdds(row.p)})${row.basis ? ` ${row.basis}` : ""}${row.school ? "" : ` <span class="muted">— the council then offers the nearest school with space, and waiting lists and appeals begin.${together}</span>`}</li>`;
+      if (row.p != null) return `<li><strong>${percentage(row.p, 1)}</strong> — ${label} (${friendlyOdds(row.p)})${row.basis ? ` ${row.basis}` : ""}${row.school ? "" : ` <span class="muted">— the council then usually offers the nearest school with space, and waiting lists and appeals begin.${together}</span>`}</li>`;
       const name = blocker.school.name ? ` (${esc(blocker.school.name)})` : "";
       const reason = row === blocker ? row.reason
         : `Depends on your ${ordinal(blocker.rank)} choice${name}, which we can't estimate.`;
@@ -477,7 +479,7 @@ function renderPlan(retryUrn) {
             <div class="plan-main">
               <button class="plan-name" data-select="${s.urn}">${esc(s.name)}</button>
               <span class="plan-meta">${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""} <span data-chance="${s.urn}">${chanceHtml(s)}</span></span>
-              ${inEngland(s) ? `<label class="plan-sib"><input type="checkbox" class="plan-sibling" data-urn="${s.urn}" ${sibling ? "checked" : ""}> sibling at this school</label>` : ""}
+              ${inEngland(s) ? `<label class="plan-sib"><input type="checkbox" class="plan-sibling" data-urn="${s.urn}" ${sibling ? "checked" : ""}> sibling still at this school when your child starts</label>` : ""}
             </div>
             <div class="plan-tools">
               <button class="plan-move" data-urn="${s.urn}" data-dir="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(s.name)} up">↑</button>
@@ -498,7 +500,7 @@ function renderPlan(retryUrn) {
 
   const whatIfHtml = !english.length ? "" : `
     <h3 class="section">What if…?</h3>
-    <div class="callout" style="--dot: var(--neutral)">Every number here is an estimate from past years — real cut-offs move each year. Use this to feel prepared, not to count certainties.</div>
+    <div class="callout" style="--dot: var(--neutral)">Every number here is an estimate from past years, or our own assumption for a sibling — real cut-offs move each year. Use this to feel prepared, not to count certainties.</div>
     <div class="whatif">
       <label>Your child's band from the test
         <select id="plan-band">
