@@ -538,10 +538,10 @@ for (const [home, latest, words] of [
 }
 
 for (const [name, change, sees, never] of [
-  ["whose council lists siblings", (rec) => { rec.criteria = [{ label: "Children with siblings at the school", total: 9 }]; }, /95% · sibling/, /if siblings come first/],
+  ["whose council lists siblings", (rec) => { rec.criteria = [{ label: "Children with siblings at the school", total: 9 }]; }, /95% · sibling.*our assumption: the council's table counts siblings who got a place, not any who were refused/s, /if siblings come first/],
   ["without a published order", () => {}, /95% · sibling.*if siblings come first here/s, /can depend on faith/],
   ["with faith places", (rec) => { rec.allocation = "faith_then_distance"; }, /can depend on faith/, /95%/],
-  ["with open places for siblings", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Open: Children with siblings at the school", total: 9 }]; }, /95% · sibling/, /if siblings come first/],
+  ["with open places for siblings", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Open: Children with siblings at the school", total: 9 }]; }, /95% · sibling.*our assumption: the council's table counts siblings who got a place, not any who were refused/s, /if siblings come first/],
   ["where siblings need proof of faith", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Sibling With C R P", total: 9 }]; }, /can depend on faith/, /95%/],
   ["that selects by test", (rec) => { rec.allocation = "selective"; }, /entrance test|Selects/i, /can depend on faith|95%/],
   ["with a list only for faith siblings", (rec) => { rec.allocation = "faith_then_distance"; rec.criteria = [{ label: "Baptised Catholic with sibling", total: 9 }]; }, /can depend on faith/, /95%/],
@@ -1453,6 +1453,61 @@ for (const allocation of ["catchment_then_distance", "random_by_zone"]) {
     tab.click();
     // Assert
     assert.match(view.markup, /95% · sibling.*our assumption: the council's table counts siblings who got a place, not any who were refused/s);
+  });
+}
+
+test("a chance from a single year says so, one from several years doesn't", async (t) => {
+  // Arrange
+  const { view, tab } = await savedPlan(t, [3]);
+  const record = state.laData.get("900").admissions.primary[3];
+  state.byUrn.get(3)._dist = 2; // too far for a place on distance
+  const reached = { max_distance: 1 };
+  const pages = [{ 2026: reached }, { 2025: reached, 2026: reached }].map((years) => {
+    record.years = years;
+    // Act
+    tab.click();
+    return view.markup;
+  });
+  // Assert
+  assert.match(pages[0], /under 1%<\/span> <span class="small muted">from 2026 offers only<\/span>/);
+  assert.match(pages[1], /under 1%/);
+  assert.doesNotMatch(pages[1], /offers only/);
+});
+
+test("the fuller words stand beside a school's own chance, not in the list of outcomes", async (t) => {
+  // Arrange
+  const { view, find, tab } = await savedPlan(t, [1, 3], {}, { siblings: { 1: true } });
+  state.laData.get("900").admissions.primary[1].years[2026].criteria = [{ label: "Sibling", total: 9 }];
+  // Act
+  tab.click();
+  // Assert
+  assert.match(view.markup, /95% · sibling.*our assumption.*from 2026 offers only/s);
+  assert.match(find("#plan-outcome").innerHTML, /95\.0%.*5\.0%/s);
+  assert.doesNotMatch(find("#plan-outcome").innerHTML, /our assumption|offers only/);
+});
+
+const siblings = (total) => ({ label: "Children with siblings at the school", total });
+for (const [name, criteria, counts] of [
+  ["zero", [siblings(0)], false],
+  ["no total", [siblings(null)], false],
+  ["true for a total", [siblings(true)], false],
+  ["text for a total", [siblings("9")], false],
+  ["an endless total", [siblings(Infinity)], false],
+  ["an empty entry after it", [siblings(9), null], true],
+  ["an empty entry before it", [null, siblings(9)], true],
+  ["an empty entry after zero", [siblings(0), null, undefined], false],
+]) {
+  test(`a council's sibling row is called a count only with a number in it (${name})`, async (t) => {
+    // Arrange
+    const { view, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+    state.byUrn.get(3)._dist = 2;
+    state.laData.get("900").admissions.primary[3].years[2026].criteria = criteria;
+    // Act
+    tab.click();
+    // Assert
+    assert.match(view.markup, /95% · sibling/);
+    assert.equal(/council's table counts/.test(view.markup), counts);
+    assert.doesNotMatch(view.markup, /if siblings come first/);
   });
 }
 

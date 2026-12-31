@@ -171,6 +171,11 @@ export function percentage(p, digits = 0) {
   return p > 0.99 ? "99%+" : p < 0.01 ? "under 1%" : `${(p * 100).toFixed(digits)}%`;
 }
 
+/** What a chance rests on, in words: also when that is one year's offers only. Empty when there is nothing to add. */
+export function basisText({ basis, years }) {
+  return [basis, years.length === 1 && !basis.startsWith("from") && `from ${yearsText(years)} offers only`].filter(Boolean).join(", ");
+}
+
 export function chanceAt(model, miles) {
   if (model?.kind !== "distance") return null;
   let hit = 0;

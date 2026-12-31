@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt, store } from "./util.js";
 import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, isFaithSchool, homeNation, laForDistrict, loadLaIndex, ensureLas, laName } from "./state.js";
-import { chanceModel, chanceAt, percentage, limits, countedGroups, groupsForBand, latestYear, usableYear, datesAdvice, RULE_CAVEATS } from "./admissions.js";
+import { chanceModel, chanceAt, basisText, percentage, limits, countedGroups, groupsForBand, latestYear, usableYear, datesAdvice, RULE_CAVEATS } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
 /* ================================================================== */
@@ -164,6 +164,7 @@ function bandNote(rec) {
   return countedGroups(rec, rec.years[latestYear(rec)]).length > 1 ? `counting all its groups, as none is called Band ${whatIf.band}` : "";
 }
 
+/** A school's chance for one intake. `own` holds fuller words about what it rests on, for beside the school itself. */
 function estimateFor(school, intake) {
   if (school.missing) return { chance: null, reason: school.reason };
   const { group } = school._class;
@@ -181,21 +182,24 @@ function estimateFor(school, intake) {
   const priority = ["catchment_then_distance", "random_by_zone"].includes(year?.allocation)
     && year.criteria?.some((c) => /^siblings?$/i.test(c.label));
   // The council's own table lists places for siblings; elsewhere it's an assumption we name.
-  const published = sibling && rec?.years?.[latestYear(rec)]?.criteria?.some((c) =>
-    /^(open: )?(children with )?siblings?( at the school( or paired school)?)?$/i.test(c.label));
+  const listed = (c) => /^(open: )?(children with )?siblings?( at the school( or paired school)?)?$/i.test(c?.label);
+  const rows = sibling && rec?.years?.[latestYear(rec)]?.criteria;
+  const published = rows && rows.some(listed);
+  const counted = published && rows.some((c) => listed(c) && Number.isFinite(c.total) && c.total > 0);
   const faith = sibling && !published && (isFaithSchool(school) || model?.faith);
   if (faith && model?.kind === "distance") return { chance: null, reason: siblingFaith };
   const scaled = scaleModelForDemand(model, (whatIf.demand || 0) / 100);
   const byDistance = school._dist == null ? null : chanceAt(scaled, school._dist);
   // A sibling never makes a place less likely than the distance alone does.
   if (sibling && (priority || model?.kind === "distance") && !(byDistance > SIBLING_CHANCE)) {
-    return { chance: SIBLING_CHANCE, sibling: true, basis: priority ? siblingCounted : published ? "" : siblingAssumed };
+    return { chance: SIBLING_CHANCE, sibling: true, basis: priority ? siblingCounted : published ? "" : siblingAssumed, own: counted && siblingCounted };
   }
   if (model?.kind === "rule") return { chance: null, reason: model.rule.pill + (sibling ? `. ${siblingRule}` : ""), note: model.rule.note };
   if (model?.kind === "lottery") return { chance: null, reason: `Places by random draw${sibling ? `. ${siblingRule}` : ""}` };
   if (model?.kind !== "distance") return { chance: null, reason: faith ? siblingFaith : sibling ? siblingNoFigures : model?.faithOnly ? faithOnly : noFigures };
   if (byDistance == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
-  return { chance: probability(byDistance), basis: [sibling && "by distance alone, already more than we'd give a sibling", model.basis, bandNote(rec)].filter(Boolean).join(", ") };
+  const words = (offers) => [sibling && "by distance alone, already more than we'd give a sibling", offers, bandNote(rec)].filter(Boolean).join(", ");
+  return { chance: probability(byDistance), basis: words(model.basis), own: words(basisText(model)) };
 }
 
 const inEngland = (school) => schoolNation(school) === "England";
@@ -207,8 +211,8 @@ function chanceHtml(school) {
     return `<span class="muted">${phases.map((phase) => labels[phase] + " · ").join("")}No estimate</span>`;
   }
   if (!inEngland(school)) return '<span class="muted">No estimate</span>';
-  const pill = ({ chance, sibling, reason, note, basis }) => {
-    if (chance != null) return chancePill(chance, sibling) + (basis ? ` <span class="small muted">${basis}</span>` : "");
+  const pill = ({ chance, sibling, reason, note, basis, own }) => {
+    if (chance != null) return chancePill(chance, sibling) + (own || basis ? ` <span class="small muted">${own || basis}</span>` : "");
     const title = note ? ` title="${esc(note)}"` : "";
     return `<span class="muted"${title}>${reason}</span>`;
   };
