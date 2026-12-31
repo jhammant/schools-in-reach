@@ -24,10 +24,10 @@ let listScroll = 0;
 
 let namesHome = false; // whether the status line says which home the distances are from
 
-function status(html, { home = false } = {}) {
+function status(html, { home = false, wrap = html.includes("<button") } = {}) {
   namesHome = home;
   $("#search-status").innerHTML = html;
-  $("#search-status").classList.toggle("has-button", html.includes("<button")); // on a phone the line is cut short, a button never
+  $("#search-status").classList.toggle("has-button", wrap); // on a phone the line is cut short, a button or a council's notice never
 }
 
 /** What went wrong with "Use my location", under the search box: the status line is a map's height away on a phone. */
@@ -254,7 +254,7 @@ function showHomeStatus(home, la) {
   status(
     `Showing distances from <strong>${esc(home.label)}</strong>${council ? ` in ${esc(council)}` : ""}. ${home.precision === "pin" ? "" : "Drag the pin to your exact front door for a more precise distance."}` +
       (notice ? ` <span class="muted">${notice}</span>` : ""),
-    { home: true },
+    { home: true, wrap: Boolean(notice) },
   );
 }
 

@@ -139,7 +139,7 @@ function updateControl(summary) {
             ? `<div class="catch-note legend-empty">We don't have past admissions figures for the councils here yet, so there's no heat map for this area. Each school's page still shows its details, and we're adding councils one at a time.</div>`
             : `<div class="heat-legend compact">${[...SURFACE_CLASSES, LOW_CLASS].map((k) => `<span><i style="background:${cssVar(k.color)}"></i>${k.label}</span>`).join("")}
              <span class="legend-plain"><i style="background:${cssVar(OPEN_CLASS.color)}"></i>${OPEN_CLASS.label}</span>
-             <span class="legend-plain"><i class="plain"></i>No colour: no figures for this area yet</span></div>
+             <span class="legend-plain"><i class="plain"></i>No colour: no figures, or further out than we colour</span></div>
            <label class="catch-check"><input type="checkbox" data-include-faith ${ui.includeFaith ? "checked" : ""}> Include faith schools</label>
            <div class="catch-readout" id="catch-readout"></div>
            <div class="catch-note">${summary.count ? `Colour shows your best chance at any of the ${summary.count} busy (oversubscribed) ${ui.phase} schools, using how far places reached in ${summary.years}. Recent years count more. Grey-blue means under 20% at all of them. ` : ""}Purple means a school within ${OPEN_NEARBY_MILES} miles usually had a place for everyone living within ${MAX_MEANINGFUL_MILES} miles of it: tap the map to see which. Siblings and waiting-list places aren't counted.</div>`
@@ -170,7 +170,9 @@ function showReadout(point, heading) {
   const covered = heatSchools.some(({ s, model }) => distanceMiles(point, s) <= model.reach);
   const open = openNearby(point);
   if (!rows.length && !covered && !open) {
-    box.innerHTML = `<div class="readout-head">${esc(heading)}</div><span class="muted">We don't have past admissions figures for this area yet. Each school's page still shows its details.</span>`;
+    const beyond = heatSchools.some(({ s, model }) => distanceMiles(point, s) <= MAX_MEANINGFUL_MILES && chanceAt(model, distanceMiles(point, s)) > 0);
+    const why = beyond ? "The colours stop before this spot, but places at a school nearby have reached this far. Open a school's page to see how far." : "We don't have past admissions figures for this area yet. Each school's page still shows its details.";
+    box.innerHTML = `<div class="readout-head">${esc(heading)}</div><span class="muted">${why}</span>`;
     return;
   }
   box.innerHTML = `<div class="readout-head">${esc(heading)}</div>${

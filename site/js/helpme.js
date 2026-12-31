@@ -87,7 +87,8 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
   }
 
   const modelOf = (s) => chanceModel(admissionsFor(s.urn, phase()));
-  const oneYear = (model) => model.years.length === 1;
+  /** Whether places reached the family's distance in one year only, however high the chance. */
+  const reachedOnce = (s) => new Set(modelOf(s).points.filter((p) => p.cutoff >= s._dist).map((p) => p.yr)).size === 1;
 
   function basisFor(s) {
     const words = basisText(modelOf(s));
@@ -100,7 +101,7 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
     return `<div class="helpme-school">
       <div class="helpme-school-main">
         <strong>${esc(s.name)}</strong>
-        <span>${esc(laName(s._la))}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""}${chance != null ? ` · ${percentage(chance)} chance${basisFor(s)}` : ""}</span>
+        <span>${esc(laName(s._la))}${["Girls", "Boys"].includes(s.gender) ? ` · ${s.gender}` : ""}${s._dist != null ? ` · ${fmt.mi(s._dist)}` : ""}${chance != null ? ` · ${percentage(chance)} chance${basisFor(s)}` : ""}</span>
       </div>
       <div class="helpme-school-actions">
         <button type="button" data-select="${s.urn}">View</button>
@@ -226,9 +227,9 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
         ${nearest.map((s) => schoolRow(s, null)).join("")}`;
     }
     const byDist = (a, b) => (a.s._dist ?? Infinity) - (b.s._dist ?? Infinity);
-    const likely = scored.filter((x) => x.chance >= 0.8).sort(byDist).slice(0, 4);
-    const safe = likely.filter(({ s }) => !oneYear(modelOf(s))); // one year of figures is nothing to fall back on
-    const safety = !safe.length ? "Don't count on any one of these alone: the words beside each say why." : safe.length === likely.length ? "One of these is a good safety net." : "For a safety net, pick one without a single year beside its chance.";
+    const high = scored.filter((x) => x.chance >= 0.8).sort(byDist);
+    const likely = high.filter((x) => !reachedOnce(x.s)).slice(0, 4);
+    const once = high.filter((x) => reachedOnce(x.s)).slice(0, 4); // one good year is nothing to fall back on
     const good = scored.filter((x) => x.chance >= 0.6 && x.chance < 0.8).sort(byDist).slice(0, 4);
     const worth = scored.filter((x) => x.chance >= 0.2 && x.chance < 0.6).sort(byDist).slice(0, 4);
     const longer = scored.filter((x) => x.chance != null && x.chance < 0.2).sort(byDist).slice(0, 4);
@@ -237,12 +238,13 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
     return `<h3>Schools you could put on your list</h3>
       <p>Based on past offer days${state.home ? ", measured from your home" : ""}. Chances are estimates, not promises. You can usually name three to six schools, depending on your council, and ranking one higher never hurts your chances at the others, so it's worth mixing likely ones with those you'd love.</p>
       ${failed}
-      ${group(likely, "Very likely", `we estimate 80% or more. ${safety}`)}
+      ${group(likely, "Very likely", "we estimate 80% or more. One of these is a good safety net.")}
+      ${group(once, "Good chance, going by one year", "we estimate 80% or more, but places reached you in one year only. Don't count on any one of these alone.")}
       ${group(good, "Good chance", "we estimate 60% to 80%.")}
       ${group(worth, "Worth a try", "we estimate 20% to 60%.")}
       ${group(longer, "A long shot, but you can still list them", "we estimate under 20%. Waiting lists do move over the summer.")}
       ${group(unknown, "No estimate for these", "we have no distance figures for them, or their places don't go by distance alone. Their own pages show results, Ofsted and more.")}
-      ${!likely.length && !good.length && !worth.length && !longer.length && !unknown.length ? `<p>We couldn't find schools to suggest near you. Try the map, and see the next step for what else can help.</p>` : ""}`;
+      ${!high.length && !good.length && !worth.length && !longer.length && !unknown.length ? `<p>We couldn't find schools to suggest near you. Try the map, and see the next step for what else can help.</p>` : ""}`;
   }
 
   function stepFiveHtml() {

@@ -11,6 +11,7 @@ import { initMap } from "./map.js";
 import { renderSchool } from "./school.js";
 import { renderArea } from "./area.js";
 import { renderShortlist } from "./shortlist.js";
+import { initList, renderList } from "./list.js";
 
 const nextTurn = () => new Promise(setImmediate);
 const settle = async () => { for (let i = 0; i < 5; i++) await nextTurn(); };
@@ -445,6 +446,26 @@ test("a retry button in the status line isn't cut off on a phone", async () => {
   assert.match(css, /\.search-status:not\(:empty\) \{[^}]*nowrap[^}]*\}\s*\.search-status\.has-button \{ white-space: normal; \}/);
 });
 
+test("the notice that a council has no figures isn't cut off on a phone", async () => {
+  // Arrange
+  const source = await readFile(new URL("app.js", import.meta.url), "utf8");
+  const cut = (name) => { const start = source.indexOf(`function ${name}(`); return source.slice(start, source.indexOf("\n}\n", start) + 3); };
+  const line = { classList: new Map() };
+  line.classList.toggle = line.classList.set;
+  let notice = "We haven't added Example council's admissions cut-offs yet, so chances aren't shown for its schools.";
+  const context = vm.createContext({ $: () => line, esc: String, councilNotice: () => notice });
+  vm.runInContext(cut("status") + cut("showHomeStatus"), context);
+  const wraps = () => {
+    context.showHomeStatus({ label: "EX1 1AA" }, { la_code: "1", name: "Example" });
+    return line.classList.get("has-button");
+  };
+  // Act and assert
+  assert.equal(wraps(), true);
+  assert.match(line.innerHTML, /We haven't added Example/);
+  notice = "";
+  assert.equal(wraps(), false); // without a notice the line stays short
+});
+
 test("a postcode service that is down is told as that, a postcode that doesn't exist as a wrong one", async () => {
   for (const [replies, blamed] of [[[503, 503], false], [[500, 404], false], [["offline"], false], [[404, 404], true]]) {
     // Arrange
@@ -551,4 +572,99 @@ test("the Area page never shows the council a family has moved on from", async (
   assert.match(meanwhile, /Loading…/);
   assert.match(after, />After</);
   assert.equal(root.innerHTML, after);
+});
+
+test("a list that the filters leave empty doesn't say that schools are still loading", () => {
+  // Arrange
+  view();
+  emptyMap();
+  const parts = new Map();
+  document.querySelector = (selector) => {
+    if (!parts.has(selector)) parts.set(selector, new EventTarget());
+    return parts.get(selector);
+  };
+  const away = { contains: ([lat]) => lat > 52, getCenter: () => ({ lat: 53, lng: 0 }) };
+  const plain = L.map;
+  L.map = () => Object.assign(plain(), { getBounds: () => away });
+  initMap();
+  initList(() => {});
+  const { schools } = state;
+  state.home = { lat: 51, lon: 0, label: "EX1 1AA" };
+  state.schools = [{ urn: 94101, name: "The school in view", lat: 53, lon: 0, _la: "941", _class: { group: "primary" } }];
+  const reach = document.querySelector("#filter-reach");
+  const summary = () => document.querySelector("#list-summary").innerHTML;
+  // Act
+  reach.value = "reach";
+  reach.dispatchEvent(new Event("input"));
+  const filtered = summary();
+  state.schools = [];
+  renderList(() => {});
+  const loading = summary();
+  reach.value = "";
+  reach.dispatchEvent(new Event("input"));
+  Object.assign(state, { schools, home: null });
+  // Assert
+  assert.match(filtered, /None of the schools we've loaded here match your filters\./);
+  assert.doesNotMatch(filtered, /Still loading/);
+  assert.match(loading, /Still loading schools for this area/);
+});
+
+/** The part of a school's page that a tab fills: what is put in it, its last element, and its year buttons. */
+class Tab {
+  #html = "";
+  #inner = null;
+  buttons = [];
+  get innerHTML() { return this.#inner ? this.#html.replace(/<div><\/div>$/, () => `<div>${this.#inner.innerHTML}</div>`) : this.#html; }
+  set innerHTML(html) { this.#html = html; this.#inner = html.endsWith("<div></div>") ? new Tab() : null; }
+  get lastElementChild() { return this.#inner; }
+  insertAdjacentHTML(_, html) { this.#html = html + this.#html; }
+  querySelector() { return null; }
+  querySelectorAll(selector) {
+    if (!selector.includes("years")) return [];
+    this.buttons = [...this.#html.matchAll(/data-year="(\d+)"/g)].map(([, year]) => Object.assign(new EventTarget(), { dataset: { year } }));
+    return this.buttons;
+  }
+}
+
+/** The admissions tab of a school run by the council "Next door", for a home in "Example". */
+async function acrossTheBorder(home) {
+  const { root } = view();
+  emptyMap();
+  const tab = new Tab();
+  document.querySelector = (selector) => (selector === "#school-body" ? tab : root);
+  globalThis.fetch = async () => ({ ok: false, status: 404 });
+  for (const [code, name] of [["942", "Example"], ["943", "Next door"]]) {
+    state.laByCode.set(code, { la_code: code, name });
+    state.laByDistrict.set(`D${code}`, code);
+  }
+  const drawn = { allocation: "random_by_zone" };
+  state.laData.set("943", { admissions: { primary: { 94301: { years: { 2025: drawn, 2026: drawn } } } } });
+  state.byUrn.set(94301, { urn: 94301, name: "The school next door", _la: "943", _class: { group: "primary" } });
+  state.home = { lat: 51, lon: 0, districtCode: "D942", ...home };
+  await renderSchool(94301, { tab: "admissions" });
+  await settle();
+  state.home = null;
+  return tab;
+}
+
+test("choosing another year keeps the note about which council to apply through", async () => {
+  // Arrange
+  const tab = await acrossTheBorder({ precision: "postcode" });
+  const figures = tab.lastElementChild || tab;
+  assert.match(tab.innerHTML, /You apply through <strong>Example<\/strong>.*Who was offered a place in 2026/s);
+  // Act
+  figures.buttons.find((button) => button.dataset.year === "2025").dispatchEvent(new Event("click"));
+  // Assert
+  assert.match(tab.innerHTML, /You apply through <strong>Example<\/strong>.*Who was offered a place in 2025/s);
+});
+
+test("a council taken from the postcode nearest a pin is given as one to check", async () => {
+  // Act
+  const [pin, postcode, located] = [await acrossTheBorder({ precision: "pin" }), await acrossTheBorder({ precision: "postcode" }), await acrossTheBorder({ precision: "pin", located: true })];
+  // Assert
+  assert.match(pin.innerHTML, /We took Example from the postcode nearest your pin\. If you live close to a border, check that it is your council before you apply\./);
+  for (const { innerHTML } of [postcode, located]) {
+    assert.match(innerHTML, /You apply through <strong>Example/);
+    assert.doesNotMatch(innerHTML, /nearest your pin/);
+  }
 });

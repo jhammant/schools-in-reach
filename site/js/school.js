@@ -111,11 +111,12 @@ async function showTab(s, tab) {
   };
   if (tab === "admissions") {
     const records = admissionsRecords(s.urn);
-    if (records.length && takesBothIntakes(s)) renderIntakes(body, s, records, admissions?.sources);
-    else renderAdmissions(body, s, records[0], mapApi, admissions?.sources);
-    // "How do I even apply for this one?" belongs above the figures, not below them.
+    // "How do I even apply for this one?" belongs above the figures, and stays when they are drawn again.
     const cross = crossCouncilNote(s);
-    if (cross) body.insertAdjacentHTML("afterbegin", cross);
+    if (cross) body.innerHTML = `${cross}<div></div>`;
+    const figures = cross ? body.lastElementChild : body;
+    if (records.length && takesBothIntakes(s)) renderIntakes(figures, s, records, admissions?.sources);
+    else renderAdmissions(figures, s, records[0], mapApi, admissions?.sources);
     return;
   }
   body.innerHTML = renderers[tab]();
@@ -288,6 +289,7 @@ function crossCouncilNote(s) {
     <p><strong>This school is run by ${esc(theirs)}, and you live in ${esc(home)}. You can still apply.</strong></p>
     <p>You apply through <strong>${esc(home)}</strong>, your home council, whatever schools you choose. Put this school on that same form by the deadline: ${esc(home)} passes it to ${esc(theirs)}, they apply their own rules, and you get one offer back from ${esc(home)}.</p>
     ${viaEadmissions ? `<p>On eAdmissions, when you click <em>Add school</em>, change <em>Select a Local Authority</em> from ${esc(home)} to <strong>${esc(theirs)}</strong>, then pick the school from the list.</p>` : ""}
+    ${state.home.precision === "pin" && !state.home.located ? `<p>We took ${esc(home)} from the postcode nearest your pin. If you live close to a border, check that it is your council before you apply.</p>` : ""}
     <p>Living in another council's area usually doesn't count against you, because most schools rank by distance from the school rather than by where the boundary falls. Check this school's criteria for a catchment area or feeder schools, which some use. <a href="faq.html#other-council">More on applying across a boundary</a>.</p>
   </div>`;
 }
