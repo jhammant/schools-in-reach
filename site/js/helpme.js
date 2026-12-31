@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt } from "./util.js";
 import { state, on, matchesPhase, outsideIntake, admissionsFor, laForDistrict, homeNation, intakeLabels, isFaithSchool, hasAdmissionsData, laName, isSelectiveSchool } from "./state.js";
-import { chanceModel, chanceAt, percentage, datesAdvice, councilNotice, yearsText, RULE_CAVEATS } from "./admissions.js";
+import { chanceModel, chanceAt, percentage, datesAdvice, councilNotice, basisText, RULE_CAVEATS } from "./admissions.js";
 import { addToPlan, isInPlan, planFull } from "./planner.js";
 import { hasClosed, offerDay } from "./deadlines.js";
 import { UK_NATIONS, wireLocate, dropLocation } from "./locate.js";
@@ -90,9 +90,8 @@ export function initHelpMe({ selectSchool, applyPostcode, applyHome }) {
   const oneYear = (model) => model.years.length === 1;
 
   function basisFor(s) {
-    const model = modelOf(s);
-    const words = [model.basis, oneYear(model) && !model.basis.startsWith("from") && `from ${yearsText(model.years)} offers only`];
-    return words.filter(Boolean).map((part, i) => `${i ? "," : ""} ${part}`).join("");
+    const words = basisText(modelOf(s));
+    return words && ` ${words}`;
   }
 
   function schoolRow(s, chance) {
