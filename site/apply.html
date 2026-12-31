@@ -86,7 +86,13 @@
        https://education.hackney.gov.uk/content/secondary-dates?guidebook=189 (Saturday 31 October 2026 closing date; Monday 1 March 2027 offer day;
          late applications "will only be considered after all applications that were sent in on time have been dealt with")
        https://education.hackney.gov.uk/content/secondary-how-to-apply?guidebook=189 ("you can still apply after this date")
-       Update this box when the September 2028 timetable is published. -->
+       After the last offer day (16 April 2027) the page hides these dates and says that it needs new ones: when the September 2028
+       timetable is published, update this box, step 7, the title, the descriptions and TIMETABLE in the script. -->
+  <div class="now" id="now-over" hidden>
+    <h2>This page needs the dates for September 2028</h2>
+    <p>The dates that stood here were for September 2027, and both offer days have passed. Ask your council for the new ones.</p>
+    <p>If your child still needs a place for September 2027, contact your council's admissions team now.</p>
+  </div>
   <div class="now" id="now">
     <section aria-labelledby="now-primary">
       <h2 id="now-primary">Primary (Reception): <span data-before-close="2027-01-15">apply by 15 January 2027</span><span data-after-close="2027-01-15" hidden>the 15 January deadline has passed</span></h2>
@@ -150,7 +156,7 @@
 
     <li>
       <h2>Submit before the deadline</h2>
-      <p>For <strong>September 2027 entry in England</strong>, Reception (primary) applications <span data-before-close="2027-01-15">close</span><span data-after-close="2027-01-15" hidden>closed</span> on <strong>15 January 2027</strong> (<a href="primary.html">the primary guide</a>). Secondary applications closed on <strong>31 October 2026</strong>. Late applications are considered after on-time applications; check your council’s policy. Scotland, Wales and Northern Ireland have their own application timetables; check the relevant council or education authority.</p>
+      <p><span id="dates">For <strong>September 2027 entry in England</strong>, Reception (primary) applications <span data-before-close="2027-01-15">close</span><span data-after-close="2027-01-15" hidden>closed</span> on <strong>15 January 2027</strong> (<a href="primary.html">the primary guide</a>). Secondary applications closed on <strong>31 October 2026</strong>.</span><span id="dates-over" hidden>The dates for September 2028 entry in England aren't on this page yet: ask your council.</span> Late applications are considered after on-time applications; check your council’s policy. Scotland, Wales and Northern Ireland have their own application timetables; check the relevant council or education authority.</p>
       <p id="deadline-line" class="muted-note"></p>
     </li>
 
@@ -180,9 +186,9 @@
 </main>
 
 <script type="module">
-  import { hasClosed, showByDate } from "./js/deadlines.js";
+  import { hasClosed, offerDay, showByDate } from "./js/deadlines.js";
   import { SITE, store, esc } from "./js/util.js";
-  import { state, load, loadLaIndex, laForDistrict, classify } from "./js/state.js";
+  import { state, load, loadLaIndex, laForDistrict, classify, nationOf, homeNation } from "./js/state.js";
   import { wireLocate, savedHome } from "./js/locate.js";
 
   showByDate();
@@ -193,40 +199,148 @@
    * of those sit in another council's area.
    */
   const saved = savedHome();
-  const plan = store.get("plan", []).map(Number).filter(Number.isFinite);
-  const planLa = store.get("planLa", {});
-  const phase = store.get("phase", "secondary");
+  const plan = (store.get("plan", []) || []).map(Number).filter(Number.isFinite);
+  const planLa = store.get("planLa", {}) || {};
 
   const councilLine = document.getElementById("council-line");
   const yours = document.getElementById("yours");
   const yoursBody = document.getElementById("yours-body");
 
-  // September 2027 entry in England; sources in the comment above the "now" box.
+  // September 2027 entry in England, the earlier deadline first; sources in the comment above the "now" box.
   const TIMETABLE = {
-    primary: { label: "Reception", deadline: "15 January 2027", closes: new Date(2027, 0, 15), offerDay: "16 April 2027" },
-    secondary: { label: "secondary", deadline: "31 October 2026", closes: new Date(2026, 9, 31), offerDay: "1 March 2027" },
+    secondary: { closes: new Date(2026, 9, 31), offers: offerDay("secondary", 2027) },
+    primary: { closes: new Date(2027, 0, 15), offers: offerDay("primary", 2027) },
   };
-  const dates = TIMETABLE[phase === "primary" ? "primary" : "secondary"];
-  const closed = hasClosed(dates.closes);
-  const deadline = dates.deadline;
-  document.getElementById("deadline-line").textContent = closed
-    ? `You're looking at ${dates.label} places. The deadline was ${deadline}, so your application will be late: apply now through your council, and see the box at the top of this page. Offers come on ${dates.offerDay}.`
-    : `You're looking at ${dates.label} places, so your deadline is ${deadline} and offers come on ${dates.offerDay}.`;
+  const seasonOver = hasClosed(TIMETABLE.primary.offers);
+  for (const id of ["now", "dates"]) {
+    document.getElementById(id).hidden = seasonOver;
+    document.getElementById(`${id}-over`).hidden = !seasonOver;
+  }
+  const fmtDay = (date) => date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
+  // Names, ages and published intakes live in the per-council files, so load only the councils this plan uses.
+  const byUrn = new Map();
+  const published = new Map();
+  const councils = [...new Set(plan.map((urn) => planLa[urn]).filter(Boolean))];
+  // Asked again with each look-up: what has arrived is kept, what failed gets another try.
+  const loadSchools = () => Promise.all(councils.map(async (code) => {
+    const schools = (await load(`la/${code}/schools.json`))?.schools;
+    if (Array.isArray(schools)) schools.forEach((s) => byUrn.set(Number(s.urn), { ...s, _la: code }));
+  }));
+  // Only the dates need these, so nothing else on the page waits for them.
+  const loadIntakes = () => Promise.all(councils.map(async (code) => { published.set(code, await load(`la/${code}/admissions.json`)); }));
+
+  // Special schools, nurseries, sixth forms and fee-paying schools take children in their own way.
+  const hasOwnWay = (s) => Boolean(s) && (classify(s).independent || ["special", "nursery", "post16"].includes(classify(s).group));
+
+  const schoolNation = (urn) => nationOf(planLa[urn]);
+  const nationsOf = (urns) => [...new Set(urns.map(schoolNation))];
+  /** The plan in three: schools with their own way in, schools outside England, and the rest, which England's dates are for. */
+  const sortPlan = () => {
+    const ownWay = plan.filter((urn) => hasOwnWay(byUrn.get(urn)));
+    const rest = plan.filter((urn) => !ownWay.includes(urn));
+    // Without its council a school is in no nation we know: a home outside England gets no English date from it.
+    const inEngland = (urn) => (planLa[urn] ? schoolNation(urn) === "England" : !livesAway());
+    return { ownWay, away: rest.filter((urn) => !inEngland(urn)), onForm: rest.filter(inEngland) };
+  };
+
+  /** Whether a school takes children by this timetable. One we can't tell, or a middle school, counts for both. Without figures a primary school is no doubt. */
+  const follows = (urn, phase) => {
+    const s = byUrn.get(urn);
+    const { group } = classify(s || {});
+    return !s || (!published.get(s._la) && group !== "primary") || /middle/i.test(s.phase || "") || ["allthrough", phase].includes(group) || Boolean(published.get(s._la)?.[phase]?.[urn]);
+  };
+
+  /** England's dates for these schools: both without any. */
+  const datesFor = (urns) => {
+    const found = Object.keys(TIMETABLE).filter((phase) => urns.some((urn) => follows(urn, phase)));
+    return (found.length ? found : Object.keys(TIMETABLE)).map((phase) => {
+      const { closes, offers } = TIMETABLE[phase];
+      return { phase, deadline: fmtDay(closes), closed: hasClosed(closes), offersOn: `${hasClosed(offers) ? "came" : "come"} on ${fmtDay(offers)}` };
+    });
+  };
+
+  const LATE = "if you haven't applied, apply now";
+  const whoSets = (nation, council) => (nation === "Northern Ireland" ? "the Education Authority" : council || "the council there");
+
+  // The nation the family lives in, or null while nothing says so. Each has its own dates: England's are only for the English schools in its plan.
+  let nation = homeNation(saved);
+  const livesAway = () => Boolean(nation) && nation !== "England";
+
+  /** England's dates in words, for step 7. */
+  const datesText = (urns) => {
+    const late = `${LATE} through your council, and see the box at the top of this page.`;
+    const dates = datesFor(urns);
+    if (dates.length > 1) {
+      return `Your deadline in England depends on the place your child needs. ${dates.map((d) => (d.closed
+        ? `For ${d.phase} places it was ${d.deadline}: ${late} Offers ${d.offersOn}.`
+        : `For ${d.phase} places it is ${d.deadline}, and offers ${d.offersOn}.`)).join(" ")}`;
+    }
+    const [{ phase, deadline, closed, offersOn }] = dates;
+    return closed
+      ? `You're looking at ${phase} places. The deadline was ${deadline}: ${late} Offers ${offersOn}.`
+      : `You're looking at ${phase} places, so your deadline is ${deadline} and offers ${offersOn}.`;
+  };
+
+  /** For a family in another nation: England's dates, told as those of its English schools. */
+  const englishDates = (schools, urns, bold = (date) => date) => (looking ? "Looking up the closing date in England…"
+    : `For ${schools} in England the closing date ${datesFor(urns).map((d) => `${d.closed ? "was" : "is"} ${bold(d.deadline)} for ${d.phase} places${d.closed ? ` (${LATE})` : ""}`).join(" and ")}.`);
+
+  let looking = false;
+  const sayDeadline = () => {
+    const { ownWay, away, onForm } = sortPlan();
+    const said = livesAway()
+      ? [`${nation} has its own dates, not England's: ask ${whoSets(nation, "your council")} for them.`]
+      : nationsOf(away).map((there) => `${there} has its own dates, not England's: ask ${whoSets(there)} for them.`);
+    if (livesAway()) {
+      if (!seasonOver && onForm.length) said.push(englishDates(onForm.length === 1 ? "the school" : "the schools", onForm));
+    } else {
+      if (ownWay.length && !onForm.length) said.push("Schools that aren't on the council's form have their own dates: ask each of them.");
+      if (!seasonOver && (onForm.length || !plan.length)) said.push(looking ? "Looking up your deadline…" : datesText(onForm));
+    }
+    document.getElementById("deadline-line").textContent = said.join(" ");
+  };
+  /** Fetches what the dates need. Step 7 waits for it, as the box does. */
+  const lookUp = () => {
+    looking = plan.length > 0;
+    sayDeadline();
+    const schools = loadSchools().then(sayDeadline);
+    return { schools, all: Promise.all([schools, loadIntakes()]).finally(() => { looking = false; sayDeadline(); }) };
+  };
+  lookUp();
+
+  /** How the box says when to apply; without schools, while their dates are looked up. */
+  const whenHtml = (council, urns) => {
+    const apply = `You apply through <strong>${council}</strong>`;
+    const list = "<p>On the form, list these in this order:</p>";
+    if (!urns) return `<p>${apply}. Looking up your deadline…</p>${list}`;
+    if (seasonOver) return `<p>${apply}. The dates for September 2028 aren't on this page yet: ask your council.</p>${list}`;
+    const dates = datesFor(urns);
+    const [{ deadline, closed }] = dates;
+    if (dates.length === 1) return `<p>${apply} ${closed ? `(the deadline was <strong>${deadline}</strong>: ${LATE})` : `by <strong>${deadline}</strong>`}, listing these in this order:</p>`;
+    return `<p>${apply}. Your deadline depends on the place your child needs:</p>
+      <ul class="plan-list">${dates.map((d) => `<li>For ${d.phase} places it ${d.closed ? "was" : "is"} <strong>${d.deadline}</strong>${d.closed ? `: ${LATE}` : ""}.</li>`).join("")}</ul>${list}`;
+  };
 
   // A newer look-up, or a sentence instead of one, takes back what an earlier one said about applying.
   let turn = 0;
-  const startAgain = () => { yours.hidden = true; return ++turn; };
+  const startAgain = (home) => {
+    yours.hidden = true;
+    nation = homeNation(home);
+    sayDeadline();
+    return ++turn;
+  };
 
   async function fill(home) {
-    const mine = startAgain();
+    const mine = startAgain(home);
     await loadLaIndex();
     if (mine !== turn) return;
     const byCode = state.laByCode;
     // The council that runs admissions: in a county that is the county council, not the district.
     const homeCouncil = laForDistrict(home.districtCode)?.name || home.district || null;
-    const abroad = home.country && home.country !== "England" ? `This page is about England: ${esc(home.country)} has its own dates and forms.` : "";
+    const abroad = livesAway() ? `This page is about England: ${esc(nation)} has its own dates and forms.` : "";
     councilLine.innerHTML = home.located
-      ? `You are in <strong>${esc(abroad ? home.country : homeCouncil)}</strong> now. ${abroad || "If that's where you live, it's the council you apply to."}`
+      ? `You are in <strong>${esc(abroad ? nation : homeCouncil)}</strong> now. ${abroad || "If that's where you live, it's the council you apply to."}`
       : homeCouncil
       ? `You searched <strong>${esc(home.label || home.postcode || "your postcode")}</strong>, which is in <strong>${esc(homeCouncil)}</strong>. ${abroad || "That's the council you apply to."}`
       : "";
@@ -239,22 +353,40 @@
       return;
     }
 
-    // Names live in the per-council school files, so load only the councils this plan uses.
-    const codes = [...new Set(plan.map((urn) => planLa[urn]).filter(Boolean))];
-    const files = await Promise.all(codes.map((c) => load(`la/${c}/schools.json`).then((d) => [c, d])));
+    const { schools, all } = lookUp();
+    await schools;
     if (mine !== turn) return;
-    const byUrn = new Map();
-    files.forEach(([code, d]) => ((d?.schools) || []).forEach((s) => byUrn.set(Number(s.urn), { ...s, _la: code })));
-
-    // Special schools, nurseries, sixth forms and fee-paying schools take children in their own way.
-    const ownWay = plan.map((urn) => byUrn.get(urn)).filter((s) => s && (classify(s).independent || ["special", "nursery", "post16"].includes(classify(s).group)));
-    const onForm = plan.filter((urn) => !ownWay.includes(byUrn.get(urn)));
+    const { ownWay, away, onForm } = sortPlan();
+    const nameOf = (urn) => esc(byUrn.get(urn)?.name || `School ${urn}`);
+    const names = (urns) => `<strong>${urns.map(nameOf).join(", ")}</strong>`;
+    const councilOf = (urn) => esc(byCode.get(String(planLa[urn]))?.name || "");
+    const place = (urn) => {
+      const n = plan.indexOf(urn) + 1;
+      return `your ${n}${[, "st", "nd", "rd"][n > 10 && n < 14 ? 0 : n % 10] || "th"} choice`;
+    };
+    const placed = (urns) => urns.map((urn) => `${names([urn])} (${[councilOf(urn), place(urn)].filter(Boolean).join(", ")})`).join(", ");
+    const ownWayHtml = ownWay.length ? `<p>Not on the council's form: ${placed(ownWay)}. Ask ${ownWay.length === 1 ? "this school" : "each of these schools"} how to apply.</p>` : "";
+    if (abroad) {
+      const others = plan.filter((urn) => !ownWay.includes(urn));
+      const show = () => { yoursBody.innerHTML = ownWayHtml + (others.length ? `
+      <p>${esc(nation)} has its own dates and forms, not England's. Ask ${whoSets(nation, homeCouncil ? `your council (<strong>${esc(homeCouncil)}</strong>)` : "your council")} when and how to apply.</p>
+      ${onForm.length && !seasonOver ? `<p>${englishDates(names(onForm), onForm, (date) => `<strong>${date}</strong>`)}</p>` : ""}
+      <p>Your schools, in your order:</p>
+      <ol class="plan-list">${others.map((urn) => `<li>${names([urn])}${councilOf(urn) ? ` — ${councilOf(urn)}` : ""}</li>`).join("")}</ol>` : ""); };
+      show();
+      yours.hidden = false;
+      await all;
+      if (mine === turn) show();
+      return;
+    }
+    const awayHtml = nationsOf(away).map((there) =>
+      `<p>In ${there}: ${placed(away.filter((urn) => schoolNation(urn) === there))}. ${there} has its own dates and forms, not England's: ask ${whoSets(there)} when and how to apply.</p>`).join("");
 
     const rows = onForm.map((urn) => {
       const s = byUrn.get(urn);
       const council = s ? (byCode.get(String(s._la))?.name || "") : "";
       const elsewhere = council && homeCouncil && council !== homeCouncil;
-      return `<li><strong>${esc(s?.name || `School ${urn}`)}</strong>${council ? ` — ${esc(council)}` : ""}${elsewhere ? ` <span class="muted">(change the Local Authority dropdown to ${esc(council)} when you add it)</span>` : ""}</li>`;
+      return `<li>${names([urn])}${council ? ` — ${esc(council)}` : ""}${elsewhere ? ` <span class="muted">(change the Local Authority dropdown to ${esc(council)} when you add it)</span>` : ""}</li>`;
     }).join("");
 
     const outside = onForm.filter((urn) => {
@@ -267,18 +399,23 @@
     const groups = onForm.map((urn) => byUrn.get(urn)).filter(Boolean).map((s) => classify(s).group);
     const bothPhases = groups.includes("primary") && groups.includes("secondary");
 
-    yoursBody.innerHTML = (ownWay.length ? `<p>Not on the council's form: <strong>${ownWay.map((s) => esc(s.name)).join(", ")}</strong>. Ask ${ownWay.length === 1 ? "this school" : "each of these schools"} how to apply.</p>` : "") + (onForm.length ? `
-      <p>You apply through <strong>${esc(homeCouncil || "your council")}</strong> ${closed ? `(the deadline was <strong>${esc(deadline)}</strong>, so apply now)` : `by <strong>${esc(deadline)}</strong>`}, listing these in this order:</p>
+    // The box shows at once; its date waits for the councils' figures.
+    const show = (when) => { yoursBody.innerHTML = ownWayHtml + awayHtml + (onForm.length ? `
+      ${when}
       <ol class="plan-list">${rows}</ol>
-      ${bothPhases ? `<p>This list has both primary and secondary schools. If they're for two children, each child needs a form of their own. The date here is for ${dates.label} places.</p>` : ""}
+      ${bothPhases ? `<p>This list has both primary and secondary schools. If they're for two children, each child needs a form of their own.</p>` : ""}
       ${outside ? `<p class="muted-note">${outside === 1 ? "One of these is" : `${outside} of these are`} run by another council. That's fine: they go on the same form, you just switch the Local Authority dropdown when adding them.</p>` : ""}
       <ul class="check">
         <li>Address and date of birth checked</li>
         <li>Any supplementary forms sent to the schools themselves</li>
         <li>Test registrations done, if any of these test</li>
         <li>Application submitted, and the confirmation email arrived</li>
-      </ul>` : "");
+      </ul>` : ""); };
+    const council = esc(homeCouncil || "your council");
+    show(whenHtml(council));
     yours.hidden = false;
+    await all;
+    if (mine === turn) show(whenHtml(council, onForm));
   }
 
   const askForPostcode = () => {
