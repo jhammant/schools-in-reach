@@ -51,3 +51,22 @@ test("a plan without such schools reads as it did, one with nothing else has no 
   assert.match(only.html, /Hill Special<\/strong>\. Ask this school how to apply\./);
   assert.doesNotMatch(only.html, /You apply through|<ol|Application submitted/);
 });
+
+test("primary and secondary schools in one plan get a word about one form for each child", async () => {
+  // Arrange
+  const note = /both primary and secondary schools\. If they're for two children, each child needs a form of their own\. The date here is for secondary places\./;
+  // Act
+  const [both, one, own] = [await box([1, 4]), await box([4, 99]), await box([2, 4])];
+  // Assert
+  assert.match(both.html, note);
+  assert.deepEqual(both.form, ["Church Lane Primary", "Mill Secondary"]); // the family sorts them out
+  for (const { html } of [one, own]) assert.doesNotMatch(html, /two children/);
+});
+
+test("the council's own offer is told as the usual one", async () => {
+  // Arrange
+  const faq = await readFile(new URL("../faq.html", import.meta.url), "utf8");
+  // Assert
+  assert.match(page, /the council usually allocates the nearest school with space/);
+  assert.match(faq, /your council usually offers you the nearest school with a space/);
+});

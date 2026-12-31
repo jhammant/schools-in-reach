@@ -21,7 +21,8 @@ site that serves it.
   weighted towards recent years. Purple means a school nearby usually offers a place to
   everyone who applies.
 - **Cut-off lines.** Each ring is one school's last distance offered, solid for every
-  ability band and dashed for at least one.
+  ability band and dashed for at least one. A school that goes by a catchment area or a
+  fixed point has no ring in this view.
 - **School pages.** Admissions history, results against local and national averages,
   Ofsted (including the 2025 report cards), Parent View, finance and workforce.
 - **Neighbourhood.** Deprivation, census profile, crime, stations, parks and flood risk.

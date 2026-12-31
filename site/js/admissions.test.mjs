@@ -304,7 +304,7 @@ test("the map gives each chance its own years, and doesn't promise room for ever
   assert.match(spot, /Usually had a place for everyone within 3 miles: .*Far/);
   assert.doesNotMatch(heat + spot, /space for everyone|offers a place to everyone who applies/);
   assert.match(heat, /places reached in 2023 and 2025/);
-  assert.match(lines, /No ring means a school had room for everyone, reached further than 3 miles, went by random draw, or has no figure here/);
+  assert.match(lines, /No ring means a school had room for everyone, reached further than 3 miles, went by random draw, a catchment area or a fixed point, or has no figure here/);
   assert.equal(catchmentFor(far).kind, "far");
   assert.deepEqual([catchmentFor(bands).outer, catchmentFor(bands).furthest], [0.4, 5]);
 });
@@ -331,6 +331,26 @@ test("a map ring reaches no further than the school's places did", () => {
   assert.doesNotMatch(panel.innerHTML, /null|undefined/);
   show("heat");
   state.home = null;
+});
+
+test("a school with a catchment area or a fixed point has no ring on the map, one with some places by test keeps it", () => {
+  // Arrange: each school's rule stands in its newest year, for the last one in a year without a figure.
+  const rules = ["catchment_then_distance", "nodal_point"];
+  const records = [...rules.map((allocation) => ({ 2026: { allocation, max_distance: 0.4 } })),
+    { 2025: { max_distance: 0.4 }, 2026: { allocation: "nodal_point" } },
+    { 2026: { allocation: "selective", max_distance: { Selective: 1.2, "Non-selective": 0.4 } } }, { 2026: { max_distance: 0.4 } }];
+  state.schools = records.map((_, i) => school(51 + i, { name: `Ring ${i}` }));
+  for (const s of state.schools) state.byUrn.set(s.urn, s);
+  state.laData.set("999", { admissions: { primary: Object.fromEntries(records.map((years, i) => [51 + i, { years }])) } });
+  setCatchmentPhase("primary");
+  const { show, tips } = fakeMap();
+  // Act
+  show("lines");
+  const drawn = tips.map((tip) => tip.match(/Ring \d/)[0]);
+  show("heat");
+  state.schools = [];
+  // Assert
+  assert.deepEqual(drawn.sort(), ["Ring 3", "Ring 4"]);
 });
 
 test("an area where every school's places reached far still has its map key and names them", () => {
