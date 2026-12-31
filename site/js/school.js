@@ -1,7 +1,7 @@
 import { $, $$, esc, fmt, humanize } from "./util.js";
 import { state, load, laFile, admissionsRecords, perIntake, takesBothIntakes, intakeLabels, toggleShortlist, GROUP_META, on, laName, laForDistrict, isSelectiveSchool } from "./state.js";
 import { elevenPlusNote } from "./eleven_plus.js";
-import { renderAdmissions, reachPill } from "./admissions.js";
+import { renderAdmissions, reachPill, councilNotice } from "./admissions.js";
 import { ofstedHeadline } from "./ofsted.js";
 import * as mapApi from "./map.js";
 
@@ -16,12 +16,14 @@ const TABS = [
 ];
 
 let current = null;
+let unloaded = null; // { la, open }: a school whose council's file failed, opened again once it arrives
 // Comparing schools means reading the same section again and again, so the chosen
 // tab carries over to the next school you open.
 let lastTab = null;
 export const preferredTab = () => lastTab;
 
 on("schools", (codes) => {
+  if (unloaded && codes.includes(unloaded.la) && !$("#view-school").hidden) unloaded.open();
   if (current && codes.includes(current._la) && $("#view-school:not([hidden]) [data-retry-la]")) {
     $("#view-school .detail-head .pills").insertAdjacentHTML("afterbegin", perIntake(current, (rec) => reachPill(rec, current._dist, current)));
     showTab(current, "admissions");
@@ -36,8 +38,15 @@ on("shortlist", () => {
 export async function renderSchool(urn, { tab = "overview", onBack } = {}) {
   const s = state.byUrn.get(Number(urn));
   const root = $("#view-school");
+  unloaded = null;
   if (!s) {
-    root.innerHTML = `<button class="back" data-action="back">← All schools</button><p class="empty">We couldn't find that school.</p>`;
+    current = null;
+    // The link names the council. If its file didn't arrive, the school may well exist.
+    const la = new URLSearchParams(location.hash.slice(1)).get("la") || "204";
+    const failed = ["failed", "retrying"].includes(state.laData.get(la)?.status);
+    const lost = failed ? councilNotice(la) : state.laIndexFailed && !state.laByCode.has(la) ? "We couldn't load this school's council. Reload the page to try again." : "We couldn't find that school.";
+    if (failed) unloaded = { la, open: () => renderSchool(urn, { tab, onBack }) };
+    root.innerHTML = `<button class="back" data-action="back">← All schools</button><p class="empty">${lost}</p>`;
     $("[data-action=back]", root).onclick = onBack;
     return;
   }

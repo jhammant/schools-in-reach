@@ -427,7 +427,7 @@ class WhoRunsItTest(unittest.TestCase):
                  "pages.hammantlabs.com": "our own database on Amazon Web Services", "buy.stripe.com": "Stripe",
                  "environment.data.gov.uk": "Environment Agency", "ukair.maps.rcdo.co.uk": "Ricardo"}
         # Links a visitor may follow, the site itself, names in markup, and what only the build reads.
-        not_fetched = {"www.schoolsinreach.com", "schema.org", "www.gov.uk", "education.hackney.gov.uk", "www.eadmissions.org.uk",
+        not_fetched = {"www.schoolsinreach.com", "schema.org", "www.gov.uk", "www.gov.wales", "www.mygov.scot", "education.hackney.gov.uk", "www.eadmissions.org.uk",
                        "my11plustutor.co.uk", "protomaps.com", "www.openstreetmap.org",
                        "www.opengis.net", "www.w3.org", "uk-air.defra.gov.uk"}
         sources = [SITE / "index.html", SITE / "embed/index.html", SITE / "widget.js", *SITE.glob("js/*.js"),

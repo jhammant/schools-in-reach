@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import "./fixed-clock.mjs";
 import { renderList } from "./list.js";
 import { state, ensureLas, loadLaIndex, emit, setHome, classify } from "./state.js";
 
@@ -207,6 +208,7 @@ async function savedPlan(t, choices, councils = {}, scenario = {}) {
   saved.set("plan", JSON.stringify(choices));
   saved.set("planLa", JSON.stringify(councils));
   state.home = { lat: 51, lon: 0 };
+  state.livesIn = "";
   state.schools = [];
   state.laByCode.set("900", { name: "Example" });
   state.laData.set("900", { admissions: {
@@ -347,8 +349,8 @@ test("an all-through school joins each relevant list without mixing the other sc
   assert.match(year7, /School 1 — Doesn't take Year 7/);
   assert.match(reception, /under 1%<\/strong> — your 3rd choice, School 4/);
   assert.match(year7, /99%\+<\/strong> — your 3rd choice, School 4/);
-  assert.match(timeline[0], /Most likely for Year 7: your 3rd choice, School 4/);
-  assert.match(timeline[1], /Most likely for Year 7: your 3rd choice, School 4/);
+  assert.match(timeline[0], /Most likely: your 3rd choice, School 4/);
+  assert.doesNotMatch(timeline[1], /Most likely/); // Reception has no favourite here, and Year 7's is no news on its offer day
 });
 
 test("a partial bar keeps earlier offers and explains later ones", async (t) => {
@@ -371,7 +373,7 @@ test("a partial bar keeps earlier offers and explains later ones", async (t) => 
 
 test("a saved plan ignores the old waiting-list choice", async (t) => {
   // Arrange
-  const scenario = { band: "B", demand: 10, siblings: { 3: true } };
+  const scenario = { band: "B", demand: 10, siblings: { 1: true } };
   // Act
   const { view, find } = await savedPlan(t, [2, 1, 3], {}, { ...scenario, freeing: "many" });
   // Assert
@@ -547,6 +549,7 @@ for (const [name, change, sees, never] of [
   test(`a sibling tick at a school ${name}`, async (t) => {
     // Arrange
     const { view, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+    state.byUrn.get(3)._dist = 2; // too far for a place on distance
     change(state.laData.get("900").admissions.primary[3].years[2026]);
     // Act
     tab.click();
@@ -564,14 +567,14 @@ test("a church school's chance rests on the places open to everyone", async () =
   const church = model({ "Church of England": 2, "Other Christian": 1.8, Community: 0.4 });
   const catholic = model({ Catholic: 4, "Non-Catholic": 0.4 });
   assert.equal(chanceAt(model({ Catholic: 2, Anglican: 1.8, Quaker: 1.8, Open: 0.4 }), 1), 0);
-  const onlyFaith = model({ "Faith A": 2, "Faith B": 0.4 });
   const bands = model({ A: 2, B: 0.4 });
   const mixed = { years: { 2025: { max_distance: { "C of E": 2 } }, 2026: { max_distance: { Faith: 2, Open: 0.4 } } } };
   const blank = { years: { 2026: { max_distance: { Faith: 2, Open: null } } } };
+  assert.equal(chanceAt(model({ "Faith A": 2, "Faith B": 0.4 }), 0.3), null); // faith places alone
   // Assert
-  assert.deepEqual([church, catholic, onlyFaith, bands].map((m) => chanceAt(m, 1)), [0, 0, 0.5, 0.5]);
-  assert.deepEqual([church, catholic, onlyFaith, bands].map((m) => m.basis),
-    ["for places open to everyone", "for places open to everyone", "", ""]);
+  assert.deepEqual([church, catholic, bands].map((m) => chanceAt(m, 1)), [0, 0, 0.5]);
+  assert.deepEqual([church, catholic, bands].map((m) => m.basis),
+    ["for places open to everyone", "for places open to everyone", ""]);
   assert.equal(chanceAt(chanceModel(mixed), 1), 0);
   assert.equal(chanceModel(blank).kind, "unknown");
   assert.match(reachStatus(blank, 1).label, /for places open to everyone/);
@@ -597,7 +600,8 @@ test("a sibling tick gives no number where the school has no figures", async (t)
 
 for (const [years, words] of [
   [{ 2018: { max_distance: 1 }, 2023: { max_distance: 1 }, 2026: {} }, " from 2018 and 2023 offers"],
-  [{ 2018: { max_distance: 1 }, 2021: { max_distance: 1 }, 2023: { max_distance: 1 }, 2026: {} }, " from 2018 to 2023 offers"],
+  [{ 2018: { max_distance: 1 }, 2021: { max_distance: 1 }, 2023: { max_distance: 1 }, 2026: {} }, " from 2018, 2021 and 2023 offers"],
+  [{ 2018: { max_distance: 1 }, 2021: { max_distance: 1 }, 2022: { max_distance: 1 }, 2023: { max_distance: 1 }, 2026: {} }, " from 2018 and 2021 to 2023 offers"],
   [{ 2017: {}, 2018: { max_distance: 1 }, 2026: {} }, " from 2018 offers"],
   [{ 2018: { max_distance: 1 }, 2026: { max_distance: 1 } }, ""],
 ]) {
@@ -617,13 +621,13 @@ for (const [years, words] of [
     renderAdmissions(root, state.byUrn.get(3), rec, { showRings() {}, clearRings() {} }, []);
     const body = mountGuide(find, initHelpMe);
     find("#helpme-month").value = "";
-    for (let i = 0; i < 3; i++) find("#helpme-next").click();
+    throughGuide(find);
     // Assert
     for (const html of [view.markup, find("#plan-outcome").innerHTML, body.innerHTML, root.innerHTML, reachPill(rec, 0.6)]) {
       const text = html.replace(/<[^>]*>/g, "");
       assert.match(text, /99%\+/);
       assert.doesNotMatch(text, /[^–]\b100%/); // the map key says "80–100%"
-      assert.equal(/ from \d{4}( (to|and) \d{4})? offers/.test(text), Boolean(words));
+      assert.equal(/ from \d{4}[\d ,andto]* offers/.test(text), Boolean(words));
       assert.ok(text.includes(words));
       if (words) assert.doesNotMatch(html, /2017–|–2026/); // no other place names a year without a figure
     }
@@ -669,7 +673,7 @@ test("a sixth form cannot change the primary offer even with a sibling", async (
   // Assert
   const outcome = find("#plan-outcome").innerHTML;
   assert.match(outcome, /1st choice, School 2 — Doesn't take Reception.*99%\+<\/strong> — your 2nd choice, School 3/s);
-  assert.match(find("#plan-timeline").innerHTML, /Most likely for Reception: your 2nd choice, School 3/);
+  assert.match(find("#plan-timeline").innerHTML, /Reception entry.*Most likely: your 2nd choice, School 3/s);
 });
 
 test("unavailable storage keeps consecutive edits in the current tab", async (t) => {
@@ -1150,7 +1154,7 @@ test("the timetable stays while the only council loads and after it fails", asyn
 
 for (const [phase, low, high] of [
   ["Primary", 7, 11], ["Secondary", 13, 18], ["Middle deemed primary", 9, 13],
-  ["Secondary", 12, 18], ["Special", 4, 18], ["Nursery", 2, 5], ["16 plus", 16, 18],
+  ["Secondary", 12, 18],
 ]) {
   test(`a single English ${phase} school starting at ${low} keeps the timetable`, async (t) => {
     // Arrange
@@ -1223,7 +1227,7 @@ test("a mixed plan keeps ranks and gives each nation one heading and one paragra
   const before = page.view.markup.split("What happens when in England")[0];
   for (const [nation, words] of Object.entries(advice)) {
     assert.equal(before.split(words).length, 2);
-    assert.ok(before.includes(`<h3 class="section">${nation}</h3><p>${words}</p>`), nation);
+    assert.ok(before.includes(`<h3 class="section">${nation}</h3><p>${words}`), nation);
   }
   checkTimetable(page);
   checkWaitingAdvice(page.view);
@@ -1280,11 +1284,18 @@ test("Help me includes a start at 12 only in Scotland", async (t) => {
   secondarySchool(7, "Northern Ireland", 11);
   const body = mountGuide(find, initHelpMe);
   // Act
-  for (let i = 0; i < 3; i++) find("#helpme-next").click();
+  throughGuide(find);
   // Assert
   for (const urn of [1, 3, 6, 7]) assert.ok(body.innerHTML.includes(`data-add="${urn}"`), `School ${urn}`);
   assert.doesNotMatch(body.innerHTML, /data-add="[24]"/);
 });
+
+/** From the first step to the list of schools, saying in step two that the home, which doesn't name its nation, is in England. */
+function throughGuide(find) {
+  find("#helpme-next").click();
+  find("#helpme-nation").edit("England", "change");
+  for (let i = 0; i < 2; i++) find("#helpme-next").click();
+}
 
 function mountGuide(find, initHelpMe) {
   document.body = { appendChild() {} };
@@ -1363,4 +1374,244 @@ test("moving the pin keeps the guide's place, another nation starts it again", a
   setHome({ lat: 55.9, lon: -4, country: "Scotland", districtCode: "S12000045" });
   next.click();
   assert.equal(label.textContent, "Step 2 of 3");
+});
+
+test("an empty plan goes by the nation the family lives in", async (t) => {
+  // Arrange
+  const { view, tab, find } = await savedPlan(t, []);
+  assert.match(view.markup, /What happens when in England/); // nothing says where home is
+  Object.assign(state.home, { country: "Scotland", district: "Example Isles" });
+  // Act
+  tab.click();
+  // Assert
+  assert.match(view.markup, /<h3 class="section">Scotland<\/h3><p>Scotland works differently\..*Yours is Example Isles: <a href="https:\/\/www\.mygov\.scot\//s);
+  assert.doesNotMatch(view.markup, /What happens when/);
+  assert.equal(find("#plan-timeline").innerHTML, "");
+});
+
+test("the dates advice links to the council finder, with the council's name where it is known", async () => {
+  // Arrange
+  const { datesAdvice } = await import("./admissions.js");
+  // Act
+  const [unnamed, named, irish] = [datesAdvice("Wales"), datesAdvice("Wales", "East & West"), datesAdvice("Northern Ireland", "Example")];
+  // Assert
+  assert.match(unnamed, /<a href="https:\/\/www\.gov\.wales\/find-your-local-authority"[^>]*>Find the council's website<\/a>/);
+  assert.match(named, /Yours is East &amp; West: <a [^>]*>find its website<\/a>/);
+  assert.doesNotMatch(irish, /<a /); // one authority for the whole nation, named in the text
+  assert.equal(datesAdvice("England"), "");
+});
+
+for (const [choice, own] of [[3, "Reception"], [5, "Secondary"]]) {
+  test(`a plan for ${own} alone names its favourite only on that offer day`, async (t) => {
+    // Arrange
+    const { find, tab } = await savedPlan(t, [choice]);
+    state.byUrn.get(choice)._dist = 0.1;
+    // Act
+    tab.click();
+    // Assert
+    const [secondary, reception] = find("#plan-timeline").innerHTML.split("Reception entry");
+    const [mine, theirs] = own === "Reception" ? [reception, secondary] : [secondary, reception];
+    assert.match(mine, new RegExp(`Most likely: your 1st choice, School ${choice}`));
+    assert.doesNotMatch(theirs, /Most likely/);
+  });
+}
+
+for (const [phase, low, high, plan] of [["Special", 4, 18, true], ["Nursery", 2, 5, false], ["16 plus", 16, 18, false]]) {
+  test(`a plan of only a ${phase} school tells nobody to wait for the council's offer`, async (t) => {
+    // Arrange
+    const { view, tab, find } = await savedPlan(t, [2]);
+    Object.assign(state.byUrn.get(2), { phase, age_low: low, age_high: high, _class: classify({ phase, type: phase }) });
+    // Act
+    tab.click();
+    // Assert
+    assert.doesNotMatch(view.markup, /Councils offer|Accept the offer you get/);
+    assert.match(view.markup, /not through the council's offer day\. Ask each school how to apply\./);
+    assert.equal(/education, health and care plan/.test(view.markup), plan);
+    assert.match(view.markup, /These dates are for Reception and Year 7 places at state schools/);
+    checkTimetable({ view, find });
+  });
+}
+
+for (const [allocation, pill] of [["selective", "Selective school"], ["nodal_point", "Distance from a fixed point"], ["catchment_then_distance", "Catchment area applies"], ["random_by_zone", "Places by random draw"]]) {
+  test(`a sibling tick that can't change the estimate says so (${allocation})`, async (t) => {
+    // Arrange
+    const { view, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+    state.laData.get("900").admissions.primary[3].years[2026].allocation = allocation;
+    // Act
+    tab.click();
+    // Assert
+    assert.match(view.markup, new RegExp(`${pill}[^<]*\\. We can't say how much a sibling helps here; the school's policy does\\.`));
+  });
+}
+
+for (const allocation of ["catchment_then_distance", "random_by_zone"]) {
+  test(`a sibling's 95% resting on a row of offers is called an assumption (${allocation})`, async (t) => {
+    // Arrange
+    const { view, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+    Object.assign(state.laData.get("900").admissions.primary[3].years[2026], { allocation, criteria: [{ label: "Sibling", total: 9 }] });
+    // Act
+    tab.click();
+    // Assert
+    assert.match(view.markup, /95% · sibling.*our assumption: the council's table counts siblings who got a place, not any who were refused/s);
+  });
+}
+
+test("a sibling tick never lowers the chance", async (t) => {
+  // Arrange
+  const { view, find, tab } = await savedPlan(t, [3], {}, { siblings: { 3: true } });
+  state.byUrn.get(3)._dist = 0.2; // reached in every year
+  // Act
+  tab.click();
+  // Assert
+  assert.match(view.markup, /99%\+/);
+  assert.doesNotMatch(view.markup, /95%/);
+  assert.match(view.markup, /by distance alone, already more than we'd give a sibling/);
+  assert.match(find("#plan-outcome").innerHTML, /99%\+/);
+});
+
+test("a chosen band that a school doesn't name is not passed over in silence", async (t) => {
+  // Arrange
+  const { view, tab } = await savedPlan(t, [7], {}, { band: "B" });
+  const { years } = state.laData.get("900").admissions.primary[7];
+  const said = /counting all its groups, as none is called Band B/;
+  assert.doesNotMatch(view.markup, said); // it has a B of its own
+  // Act
+  years[2026] = { max_distance: { "Band 1": 1, "Band 2": 0.1 } };
+  tab.click();
+  const numbered = view.markup;
+  years[2026] = { max_distance: { "Open Places (Band A)": 0.1, "Open Places (Band B)": 1 } };
+  tab.click();
+  // Assert
+  assert.match(numbered, said);
+  assert.match(numbered, /50%/);
+  assert.doesNotMatch(view.markup, said);
+  assert.match(view.markup, /99%\+/); // Band B's own limit
+});
+
+test("the plan says so when this browser isn't keeping it", async (t) => {
+  // Arrange
+  const { planner, find } = await savedPlan(t, [1]);
+  assert.match(find("#plan-saved").textContent, /^Everything is saved in this browser only\.$/);
+  t.mock.method(localStorage, "setItem", () => { throw new Error("Storage unavailable"); });
+  // Act
+  planner.addToPlan(3);
+  // Assert
+  assert.match(find("#plan-saved").textContent, /isn't saving your changes.*gone when you close or reload/);
+});
+
+test("a favourite is named while a school lower in the plan is still loading", async (t) => {
+  // Arrange
+  state.laByCode.set("934", { name: "Example" });
+  globalThis.fetch = () => new Promise(() => {});
+  const { find, tab } = await savedPlan(t, [5, 93401], { 93401: "934" });
+  state.byUrn.get(5)._dist = 0.1;
+  // Act
+  tab.click();
+  // Assert
+  assert.match(find("#plan-timeline").innerHTML, /Most likely: your 1st choice, School 5.*Reception entry/s);
+});
+
+test("a sibling tick keeps the higher chance at a school that reached the home every year", async (t) => {
+  // Arrange and act: School 3 reached one mile, and the home is 0.6 miles away.
+  const { view } = await savedPlan(t, [2, 1, 3], {}, { siblings: { 3: true } });
+  // Assert
+  assert.match(view.markup, /data-chance="3"><span class="pill"[^>]*>99%\+/);
+});
+
+test("the comparison tells every kind of place a school had, from its newest year with a figure", async (t) => {
+  // Arrange
+  const { find, tab } = await savedPlan(t, [3], {}, { band: "B" });
+  const { years } = state.laData.get("900").admissions.primary[3];
+  const compared = (year2026) => {
+    for (const year of Object.keys(years)) delete years[year];
+    Object.assign(years, { 2025: { max_distance: { A: 0.4, B: 0.7 } }, 2026: year2026 });
+    tab.click();
+    return find("#plan-compare-wrap").innerHTML;
+  };
+  // Act and assert
+  assert.match(compared({ non_preference_offers: 3 }), /all offered \(2026\)/);
+  assert.match(compared({ max_distance: null }), /0\.70 mi \(2025\)/);
+  assert.match(compared({ max_distance: { 1: 0.4, 2: null }, all_offered: ["2"] }), /0\.70 mi \(2025\)|–/);
+  find("#plan-band").edit("unsure", "change");
+  assert.match(compared({ max_distance: { A: 0.4, B: null }, all_offered: ["B"] }), /0\.40 mi, all offered in some bands \(2026\)/);
+});
+
+test("the nation named in Help me holds for an empty plan too", async (t) => {
+  // Arrange
+  const { view, tab } = await savedPlan(t, []);
+  state.home = null;
+  state.livesIn = "Scotland";
+  // Act
+  tab.click();
+  // Assert
+  assert.match(view.markup, /Scotland works differently/);
+  assert.doesNotMatch(view.markup, /What happens when/);
+});
+
+test("a scenario that failed to save is saved with the next edit", async (t) => {
+  // Arrange
+  const { planner, find } = await savedPlan(t, [3]);
+  const write = localStorage.setItem;
+  let broken = true;
+  t.mock.method(localStorage, "setItem", (key, value) => { if (broken) throw new Error("Storage unavailable"); write(key, value); });
+  const box = find(".plan-sibling");
+  box.dataset.urn = "3";
+  box.checked = true;
+  box.dispatchEvent(new Event("change"));
+  assert.match(find("#plan-saved").textContent, /isn't saving/);
+  // Act
+  broken = false;
+  planner.addToPlan(1);
+  // Assert
+  assert.equal(stored("planWhatIf").siblings[3], true);
+  assert.match(find("#plan-saved").textContent, /^Everything is saved/);
+});
+
+test("a school removed or cleared in another tab stays gone, even when this tab couldn't save", async (t) => {
+  // Arrange
+  const { planner, view } = await savedPlan(t, [1, 6]);
+  const failing = t.mock.method(localStorage, "setItem", () => { throw new Error("Storage unavailable"); });
+  planner.addToPlan(3);
+  failing.mock.restore();
+  // Act and assert: the other tab removes a school, then the family clears this site's data.
+  saved.set("plan", "[6]");
+  storageEvent("plan");
+  assert.deepEqual(stored("plan"), [6]);
+  assert.doesNotMatch(view.markup, /School [13]\b/);
+  saved.clear();
+  storageEvent(null);
+  assert.equal(saved.has("plan"), false);
+  assert.doesNotMatch(view.markup, /School [136]\b/);
+});
+
+test("a band published only under other rules doesn't take the school's estimate away", async () => {
+  // Arrange
+  const { modelForBand } = await import("./planner.js");
+  const rec = (allocation) => ({ years: { 2025: { allocation, max_distance: { A: 0.3, B: 0.3 } }, 2026: { allocation: "distance", max_distance: 1 } } });
+  // Act and assert
+  for (const allocation of ["nodal_point", "selective"]) assert.equal(modelForBand(rec(allocation), "B").kind, "distance", allocation);
+});
+
+test("a church school counts in the plan by its distance, with nothing said about its faith rules", async (t) => {
+  // Arrange
+  const { find, tab, view } = await savedPlan(t, [3, 1]);
+  Object.assign(state.byUrn.get(3), { religious_character: "Church of England", _dist: 0.1 });
+  // Act
+  tab.click();
+  const outcome = find("#plan-outcome").innerHTML;
+  // Assert
+  assert.match(outcome, /Most likely: <strong>your 1st choice, School 3<\/strong> \([^)]*\)\.<\/p>/);
+  assert.doesNotMatch(view.markup + outcome + find("#plan-timeline").innerHTML, /faith/);
+});
+
+test("a school whose record has no years is still in the plan, without an estimate", async (t) => {
+  for (const record of [{}, { years: {} }]) {
+    // Arrange
+    const { tab, view } = await savedPlan(t, [3]);
+    state.laData.get("900").admissions.primary[3] = record;
+    // Act
+    tab.click();
+    // Assert
+    assert.match(view.markup, /School 3.*No distance figures/s);
+  }
 });

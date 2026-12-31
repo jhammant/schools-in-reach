@@ -1,6 +1,6 @@
 import { $, $$, esc, fmt, store } from "./util.js";
-import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, isFaithSchool, loadLaIndex, ensureLas, laName } from "./state.js";
-import { chanceModel, chanceAt, percentage, distances, allOffered, groupsForBand, countedGroups, latestYear, datesAdvice } from "./admissions.js";
+import { state, on, emit, admissionsFor, matchesPhase, outsideIntake, perIntake, takesBothIntakes, INTAKES, intakeLabels, schoolNation, isFaithSchool, homeNation, laForDistrict, loadLaIndex, ensureLas, laName } from "./state.js";
+import { chanceModel, chanceAt, percentage, limits, countedGroups, groupsForBand, latestYear, usableYear, datesAdvice, RULE_CAVEATS } from "./admissions.js";
 import { renderTimeline } from "./timeline.js";
 
 /* ================================================================== */
@@ -15,8 +15,8 @@ function publishedBand(rec, band) {
   if (!band || band === "unsure") return null;
   const letter = String(band).replace(/^Band /, "");
   for (const y of Object.values(rec?.years || {})) {
-    if (y.allocation === "random_by_zone" || y.non_preference_offers > 0) continue;
-    if (groupsForBand(y, letter).some((g) => allOffered(y).includes(g) || distances(y)[g] != null)) return letter;
+    if (y.allocation === "random_by_zone" || RULE_CAVEATS[y.allocation] || y.non_preference_offers > 0) continue;
+    if (groupsForBand(rec, y, letter).some((g) => limits(y)[g] != null)) return letter;
   }
   return null;
 }
@@ -101,11 +101,8 @@ readPlan();
 
 function savePlan() {
   for (const urn of plan) planNames[urn] = state.byUrn.get(urn)?.name || planNames[urn];
-  inMemory = !store.set("planLa", planLa) || !store.set("planNames", planNames) || !store.set("plan", plan);
-}
-
-function saveWhatIf() {
-  if (!store.set("planWhatIf", whatIf)) inMemory = true;
+  // All of it each time, so that what failed to save before is saved with the next edit.
+  inMemory = !store.set("planLa", planLa) || !store.set("planNames", planNames) || !store.set("planWhatIf", whatIf) || !store.set("plan", plan);
 }
 
 /** Add a school to the plan (max 6). Records its council so it can be reloaded after a refresh. */
@@ -130,7 +127,6 @@ function removeFromPlan(urn) {
   delete planNames[urn];
   delete whatIf.siblings[urn];
   savePlan();
-  saveWhatIf();
   emit("plan", plan);
 }
 
@@ -154,10 +150,19 @@ export const planFull = () => plan.length >= MAX_PLAN;
 
 const postcodePrompt = "Search a postcode to see your chances.";
 const noFigures = "No distance figures for this intake";
+const faithOnly = "Figures only for its faith places";
+const siblingCounted = "our assumption: the council's table counts siblings who got a place, not any who were refused.";
+const siblingRule = "We can't say how much a sibling helps here; the school's policy does.";
 const siblingAssumed = "if siblings come first here, as at most schools. Check the school's policy.";
 const siblingFaith = "At a faith school a sibling's place can depend on faith. The school's policy says how.";
 const siblingNoFigures = "No distance figures here. Siblings usually come early in the order; the school's policy says how.";
 const loadFailed = "This school couldn't be loaded";
+
+/** A band chosen above that this school has no group for changes nothing here, so say so. */
+function bandNote(rec) {
+  if (whatIf.band === "unsure" || publishedBand(rec, whatIf.band)) return "";
+  return countedGroups(rec, rec.years[latestYear(rec)]).length > 1 ? `counting all its groups, as none is called Band ${whatIf.band}` : "";
+}
 
 function estimateFor(school, intake) {
   if (school.missing) return { chance: null, reason: school.reason };
@@ -180,13 +185,17 @@ function estimateFor(school, intake) {
     /^(open: )?(children with )?siblings?( at the school( or paired school)?)?$/i.test(c.label));
   const faith = sibling && !published && (isFaithSchool(school) || model?.faith);
   if (faith && model?.kind === "distance") return { chance: null, reason: siblingFaith };
-  if (sibling && (priority || model?.kind === "distance")) return { chance: SIBLING_CHANCE, sibling: true, basis: published ? "" : siblingAssumed };
-  if (model?.kind === "rule") return { chance: null, reason: model.rule.pill, note: model.rule.note };
-  if (model?.kind === "lottery") return { chance: null, reason: "Places by random draw" };
-  if (model?.kind !== "distance") return { chance: null, reason: faith ? siblingFaith : sibling ? siblingNoFigures : noFigures };
-  if (school._dist == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
   const scaled = scaleModelForDemand(model, (whatIf.demand || 0) / 100);
-  return { chance: probability(chanceAt(scaled, school._dist)), basis: model.basis };
+  const byDistance = school._dist == null ? null : chanceAt(scaled, school._dist);
+  // A sibling never makes a place less likely than the distance alone does.
+  if (sibling && (priority || model?.kind === "distance") && !(byDistance > SIBLING_CHANCE)) {
+    return { chance: SIBLING_CHANCE, sibling: true, basis: priority ? siblingCounted : published ? "" : siblingAssumed };
+  }
+  if (model?.kind === "rule") return { chance: null, reason: model.rule.pill + (sibling ? `. ${siblingRule}` : ""), note: model.rule.note };
+  if (model?.kind === "lottery") return { chance: null, reason: `Places by random draw${sibling ? `. ${siblingRule}` : ""}` };
+  if (model?.kind !== "distance") return { chance: null, reason: faith ? siblingFaith : sibling ? siblingNoFigures : model?.faithOnly ? faithOnly : noFigures };
+  if (byDistance == null) return { chance: null, reason: state.home ? "Distance unavailable" : postcodePrompt };
+  return { chance: probability(byDistance), basis: [sibling && "by distance alone, already more than we'd give a sibling", model.basis, bandNote(rec)].filter(Boolean).join(", ") };
 }
 
 const inEngland = (school) => schoolNation(school) === "England";
@@ -223,20 +232,16 @@ export function planIntakes(schools) {
 }
 
 function latestCutoffText(rec) {
-  const yr = latestYear(rec);
+  const yr = usableYear(rec);
   if (!yr) return "–";
   const y = rec.years[yr];
   if (y.non_preference_offers > 0) return `all offered (${yr})`;
-  const d = distances(y);
-  const open = allOffered(y);
-  const band = publishedBand(rec, whatIf.band);
-  const groups = band ? groupsForBand(y, band) : countedGroups(rec, y);
-  const vals = groups.map((g) => (open.includes(g) ? Infinity : d[g])).filter((v) => v != null);
+  const vals = groupsForBand(rec, y, publishedBand(rec, whatIf.band)).map((g) => limits(y)[g]).filter((v) => v != null);
   if (!vals.length) return "–";
   if (vals.every((v) => !Number.isFinite(v))) return `all offered (${yr})`;
   const finite = vals.filter(Number.isFinite);
   const text = finite.length > 1 ? `${Math.min(...finite).toFixed(2)}–${Math.max(...finite).toFixed(2)} mi` : `${finite[0].toFixed(2)} mi`;
-  return `${text} (${yr})`;
+  return `${text}${finite.length < vals.length ? ", all offered in some bands" : ""} (${yr})`;
 }
 
 /** Green, amber or neutral only — never red for a child's chances. */
@@ -404,6 +409,13 @@ function bindPlan(selector, event, action, root = planView) {
   });
 }
 
+const savedNote = () => (inMemory
+  ? "This browser isn't saving your changes, so they will be gone when you close or reload this page. Its storage may be full or switched off."
+  : "Everything is saved in this browser only.");
+
+/** Whether councils share out this school's places on offer day: not special schools, nurseries, sixth forms or fee-paying ones. */
+const onCouncilForm = ({ _class }) => !_class.independent && !["special", "nursery", "post16"].includes(_class.group);
+
 /** Re-render only the scenario-dependent sections (so the demand slider survives its own input event). */
 function renderDynamic(schools) {
   const loaded = schools.filter((s) => !s.missing);
@@ -414,10 +426,15 @@ function renderDynamic(schools) {
   if (outs[0]?.pctSum != null) outcome.setAttribute("data-pct-sum", outs[0].pctSum.toFixed(1));
   else outcome.removeAttribute("data-pct-sum");
   $("#plan-compare-wrap", planView).innerHTML = loaded.length ? compareHtml(loaded) : "";
-  const likely = outs.filter((o) => o.bestIdx != null && !o.noneMostLikely);
-  const offer = likely.map((o) => `Most likely${o.intake ? ` for ${INTAKES[o.intake]}` : ""}: ${o.choices[o.bestIdx].label}.`).join(" ");
+  $("#plan-saved", planView).textContent = savedNote();
+  // Each intake has its own offer day, so a favourite is named only beside its own.
+  const planNote = {};
+  for (const o of outs.filter(({ bestIdx, noneMostLikely }) => bestIdx != null && !noneMostLikely)) {
+    const phase = o.intake || Object.keys(INTAKES).find((p) => o.choices.every(({ school }) => school.missing || matchesPhase(school, p)));
+    planNote[phase] = { offer: `Most likely: ${o.choices[o.bestIdx].label}.` };
+  }
   const timeline = $("#plan-timeline", planView);
-  if (timeline) renderTimeline(timeline, { planNote: { offer } });
+  if (timeline) renderTimeline(timeline, { planNote });
   bindPlan("[data-select]", "click", (b) => selectSchoolFn?.(Number(b.dataset.select)));
 }
 
@@ -434,9 +451,12 @@ function renderPlan(retryUrn) {
   const loaded = schools.filter((s) => !s.missing);
   const home = state.home;
   const english = loaded.filter(inEngland);
-  const showAdvice = english.some((s) => !s._class.independent);
-  const nations = new Set(schools.map(schoolNation));
-  const localDates = [...nations].filter(datesAdvice).map((nation) => `<h3 class="section">${nation}</h3>${datesAdvice(nation)}`).join("");
+  const showAdvice = english.some(onCouncilForm);
+  const livesIn = homeNation(home) || state.livesIn;
+  // An empty plan goes by the family's home.
+  const nations = new Set(schools.length ? schools.map(schoolNation) : [livesIn || "England"]);
+  const ownCouncil = (nation) => (nation === livesIn ? laForDistrict(home?.districtCode)?.name || home?.district : "");
+  const localDates = [...nations].filter((nation) => datesAdvice(nation)).map((nation) => `<h3 class="section">${nation}</h3>${datesAdvice(nation, ownCouncil(nation))}`).join("");
 
   const listHtml = schools.length
     ? `<ol id="plan-list" class="plan-list">
@@ -486,7 +506,7 @@ function renderPlan(retryUrn) {
 
   planView.innerHTML = `
     <h2 class="plan-title">My plan</h2>
-    <p class="plan-intro">Pick up to ${MAX_PLAN} schools and put them in the order you'd want them. Everything is saved in this browser only.</p>
+    <p class="plan-intro">Pick up to ${MAX_PLAN} schools and put them in the order you'd want them. <span id="plan-saved"></span></p>
     ${listHtml}
     <h3 class="section">Add a school</h3>
     ${addHtml}
@@ -494,12 +514,14 @@ function renderPlan(retryUrn) {
     <div id="plan-compare-wrap"></div>
     ${whatIfHtml}
     ${showAdvice ? `<h3 class="section">How offer day is likely to go${localDates ? " in England" : ""}</h3>
-    <p>Councils offer you the highest school on your list that can offer a place, so your order matters — always list schools in the order you truly want them.</p>` : ""}
+    <p>Councils offer you the highest school on your list that can offer a place, so your order matters — always list schools in the order you truly want them.</p>` : english.length ? `<h3 class="section">How to get a place</h3>
+    <p>The schools in your plan give out their places in their own way, not through the council's offer day. Ask each school how to apply.${english.some((s) => s._class.group === "special") ? " For a special school, your child usually needs an education, health and care plan that names it." : ""}</p>` : ""}
     <div id="plan-outcome"></div>
     ${showAdvice ? `<h3 class="section">If you don't get it on offer day</h3>
     <p>Places still come up after offer day, some as late as the autumn. We can't give reliable odds for that. Accept the offer you get: it doesn't hurt your waiting-list position.</p>` : ""}
     ${localDates}
-    ${!schools.length || nations.has("England") ? `<h3 class="section">What happens when${localDates ? " in England" : ""}</h3>
+    ${nations.has("England") ? `<h3 class="section">What happens when${localDates || !schools.length ? " in England" : ""}</h3>
+    ${showAdvice || !schools.length ? "" : `<p>These dates are for Reception and Year 7 places at state schools.</p>`}
     <div id="plan-timeline"></div>` : ""}`;
 
   renderDynamic(schools);
@@ -518,19 +540,19 @@ function renderPlan(retryUrn) {
     if (!plan.includes(Number(c.dataset.urn))) return renderPlan();
     if (c.checked) whatIf.siblings[c.dataset.urn] = true;
     else delete whatIf.siblings[c.dataset.urn];
-    saveWhatIf();
+    savePlan();
     renderPlan();
   });
   bindPlan("#plan-band", "change", (c) => {
     readPlan();
     whatIf.band = c.value;
-    saveWhatIf();
+    savePlan();
     renderPlan();
   });
   bindPlan("#plan-demand", "input", (c) => {
     const changed = readPlan();
     whatIf.demand = Number(c.value);
-    saveWhatIf();
+    savePlan();
     if (changed) return renderPlan();
     for (const school of english) {
       const cell = $(`[data-chance="${school.urn}"]`, planView);

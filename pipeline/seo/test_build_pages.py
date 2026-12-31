@@ -225,6 +225,16 @@ class HelpersTest(unittest.TestCase):
         self.assertFalse(seo.is_open_band(5.386))
         self.assertTrue(seo.is_open_band(350.7))
 
+    def test_the_last_distance_names_its_group_once(self):
+        # Arrange
+        cases = {"All": "distance went", "A": "distance in band A went", "Band 3": "distance in Band 3 went", "Open": "distance in the group “Open” went"}
+        for group, words in cases.items():
+            with self.subTest(group=group):
+                # Act
+                html = seo.admissions_history({"years": {"2026": {"max_distance": {group: 0.4}}}})
+                # Assert
+                self.assertIn(f"the last place offered on {words} to a child living 0.40 miles away.", html)
+
     def test_non_http_sources_not_executable(self):
         self.assertEqual(seo.safe_url("javascript:alert(1)"), "")
         self.assertEqual(seo.safe_url("https://example.org"), "https://example.org")

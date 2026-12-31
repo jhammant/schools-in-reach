@@ -1,4 +1,4 @@
-import { chanceModel, reachStatus, RULE_CAVEATS } from "./admissions.js";
+import { chanceModel, reachStatus, yearsText, RULE_CAVEATS } from "./admissions.js";
 import { classify, matchesPhase, isSelectiveSchool, isFaithSchool } from "./state.js";
 import { milesBetween } from "./util.js";
 import { ofstedHeadline } from "./ofsted.js";
@@ -53,10 +53,9 @@ export function chanceLine(rec, distance, school) {
   if (!status) return null;
   if (model?.kind !== "distance") return { text: status.label };
   // Reuse the model's normalised samples, including open bands; never recompute cut-offs.
-  const years = new Set(model.points.map((p) => p.yr));
   const hits = new Set(model.points.filter((p) => p.cutoff >= distance).map((p) => p.yr));
-  const banded = model.points.length > years.size;
-  const text = `Places reached this distance${banded ? " in at least one band" : ""} in ${hits.size} of ${years.size} published years (${model.from}–${model.to}).`;
+  const banded = model.points.length > model.years.length;
+  const text = `Places ${model.open ? "open to everyone " : ""}reached this distance${banded ? " in at least one band" : ""} in ${hits.size} of ${model.years.length} published years (${yearsText(model.years)}).`;
   return { text: text + (isFaithSchool(school) || model.faith ? " Faith criteria usually come before distance." : ""), note: status.label };
 }
 

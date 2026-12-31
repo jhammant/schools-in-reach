@@ -542,7 +542,7 @@ def admissions_history(rec, caption=""):
     finite = [(g, v) for g, v in year_distances(rec["years"][year]).items() if number(v) and not is_open_band(v)]
     if len(finite) == 1:
         group, value = finite[0]
-        band = f" in band {group}" if group != "All" else ""
+        band = "" if group == "All" else f" in {group}" if group.startswith("Band ") else f" in band {group}" if len(group) == 1 else f" in the group “{group}”"
         html += f"<p>{esc(f'In {year} the last place offered on distance{band} went to a child living {value:.2f} miles away.')}</p>"
     elif finite:
         low, high = min(v for _, v in finite), max(v for _, v in finite)

@@ -1,11 +1,11 @@
 import { cssVar, esc, MILE } from "./util.js";
 import { state, admissionsFor, isFaithSchool, matchesPhase } from "./state.js";
-import { latestYear, groupsOf, distances, allOffered, chanceModel, chanceAt, CHANCE_CLASSES, chanceClass, heatBands } from "./admissions.js";
+import { usableYear, countedGroups, limits, yearsText, chanceModel, chanceAt, CHANCE_CLASSES, chanceClass, heatBands } from "./admissions.js";
 import { getMap, heatShapes } from "./map.js";
 
 /* global L */
 
-// Published "cut-offs" above this (e.g. 7.2 or 350 miles) mean everyone in that band got a place, not a real boundary.
+// No ring is drawn and no surface painted further out than this: a longer limit is real, but covers the whole map.
 const MAX_MEANINGFUL_MILES = 3;
 // Heat surface resolution: roughly 60 m cells.
 const CELL_METRES = 60;
@@ -14,8 +14,8 @@ const SURFACE_MIN = 0.2;
 const SURFACE_CLASSES = CHANCE_CLASSES.filter((k) => k.min >= SURFACE_MIN);
 // Below SURFACE_MIN but still inside a busy school's modelled area: a quiet tint, so it reads differently from "no data".
 const LOW_CLASS = { label: "Under 20%", color: "--chance-low" };
-// Schools that usually take everyone who applies aren't painted as heat, but living near one is good news worth showing.
-const OPEN_CLASS = { label: "A school with space for everyone is nearby", color: "--chance-open" };
+// Schools that usually take everyone this side of MAX_MEANINGFUL_MILES aren't painted as heat, but living near one is good news worth showing.
+const OPEN_CLASS = { label: `A school with places for everyone within ${MAX_MEANINGFUL_MILES} miles is nearby`, color: "--chance-open" };
 const OPEN_NEARBY_MILES = 1.5;
 
 const ui = { phase: "secondary", view: "heat", visible: true, includeFaith: false, linesScope: "covers" };
@@ -32,18 +32,21 @@ let heatOverlay = null;
 let hoverFrame = 0;
 let hoverRing = null;
 
-/** The outline for a school's latest year: inner = every band got in, outer = at least one band got in. */
+/**
+ * The outline for a school's latest year: inner = every band got in, outer = at least one band got in,
+ * furthest = how far places really went, which can be beyond any ring we draw.
+ */
 export function catchmentFor(school) {
   const rec = admissionsFor(school.urn, ui.phase);
   if (!rec) return null;
-  const year = latestYear(rec);
+  const year = usableYear(rec);
   const y = rec.years[year];
   if (!y || y.allocation === "random_by_zone") return { year, kind: "lottery" };
   if (y.non_preference_offers > 0) return { year, kind: "spare" };
-  const d = distances(y);
-  const vals = groupsOf(y).map((g) => d[g]).filter((v) => v != null && v <= MAX_MEANINGFUL_MILES);
-  if (!vals.length) return { year, kind: allOffered(y).length ? "spare" : "none" };
-  return { year, kind: "distance", inner: Math.min(...vals), outer: Math.max(...vals), banded: vals.length > 1, faith: y.allocation === "faith_then_distance" };
+  const reached = countedGroups(rec, y).map((g) => limits(y)[g]).filter((v) => v != null);
+  const vals = reached.filter((v) => v <= MAX_MEANINGFUL_MILES);
+  if (!vals.length) return { year, kind: !reached.length ? "none" : reached.some(Number.isFinite) ? "far" : "spare" };
+  return { year, kind: "distance", inner: Math.min(...vals), outer: Math.max(...vals), banded: reached.length > 1, furthest: Math.max(...reached), faith: y.allocation === "faith_then_distance" };
 }
 
 const shortName = (name) => name.replace(/\s*(and Sixth Form|School and Sixth Form|Community School|Primary School|School|Academy)$/i, "").replace(/^The /, "") || name;
@@ -129,21 +132,21 @@ function updateControl(summary) {
   if (ui.phase !== "off") {
     const views = `<div class="seg seg-2">${seg("data-view-mode", "heat", "Chance heat map", ui.view === "heat")}${seg("data-view-mode", "lines", "Cut-off lines", ui.view === "lines")}</div>`;
     const key =
-      ui.view === "heat"
-        ? !ui.visible
-          ? `<div class="catch-note">These are this school's own chance bands. Go back to the list to see every school.</div>`
-          : !summary.count
+      !ui.visible
+        ? `<div class="catch-note">These are this school's own chance bands. Go back to the list to see every school.</div>`
+        : ui.view === "heat"
+          ? summary.count == null
             ? `<div class="catch-note legend-empty">We don't have past admissions figures for the councils here yet, so there's no heat map for this area. Each school's page still shows its details, and we're adding councils one at a time.</div>`
             : `<div class="heat-legend compact">${[...SURFACE_CLASSES, LOW_CLASS].map((k) => `<span><i style="background:${cssVar(k.color)}"></i>${k.label}</span>`).join("")}
              <span class="legend-plain"><i style="background:${cssVar(OPEN_CLASS.color)}"></i>${OPEN_CLASS.label}</span>
              <span class="legend-plain"><i class="plain"></i>No colour: no figures for this area yet</span></div>
            <label class="catch-check"><input type="checkbox" data-include-faith ${ui.includeFaith ? "checked" : ""}> Include faith schools</label>
            <div class="catch-readout" id="catch-readout"></div>
-           <div class="catch-note">Colour shows your best chance at any of the ${summary.count} busy (oversubscribed) ${ui.phase} schools, using how far places reached in ${summary.from}–${summary.to}. Recent years count more. Grey-blue means places at those busy schools haven't reached that far lately. Purple means a school within ${OPEN_NEARBY_MILES} miles usually offers a place to everyone who applies: tap the map to see which. Siblings and waiting-list places aren't counted.</div>`
+           <div class="catch-note">${summary.count ? `Colour shows your best chance at any of the ${summary.count} busy (oversubscribed) ${ui.phase} schools, using how far places reached in ${summary.years}. Recent years count more. Grey-blue means under 20% at all of them. ` : ""}Purple means a school within ${OPEN_NEARBY_MILES} miles usually had a place for everyone living within ${MAX_MEANINGFUL_MILES} miles of it: tap the map to see which. Siblings and waiting-list places aren't counted.</div>`
         : `<div class="seg seg-2">${seg("data-lines-scope", "covers", state.home ? "Schools that reach you" : "Nearest schools", ui.linesScope === "covers")}${seg("data-lines-scope", "all", "Every school", ui.linesScope === "all")}</div>
-           <div class="catch-key"><span class="key-fill" style="background:${color}33;border-color:${color}"></span>${ui.phase === "secondary" ? "Offered a place in every band" : "Offered a place on distance"} (${summary.to})</div>
+           <div class="catch-key"><span class="key-fill" style="background:${color}33;border-color:${color}"></span>${ui.phase === "secondary" ? "Offered a place in every band" : "Offered a place on distance"} ${summary.to ? `(${summary.to})` : ""}</div>
            ${ui.phase === "secondary" ? `<div class="catch-key"><span class="key-dash" style="border-color:${color}"></span>Offered in at least one band</div>` : ""}
-           <div class="catch-note">Each ring is one school: how far its places reached in ${summary.to}. ${summary.hidden ? `Showing ${summary.count} of ${summary.count + summary.hidden}. ` : `Showing ${summary.count}. `}${state.home ? "Bold rings cover your pin." : "Search a postcode to see which cover you."} No ring means places were usually spare, or decided by a random draw.</div>`;
+           <div class="catch-note">${summary.count ? `Each ring is one school: how far its places reached in its newest figures (${summary.to}). ` : "No school here has a distance we can draw. "}${summary.hidden ? `Showing ${summary.count} of ${summary.count + summary.hidden}. ` : `Showing ${summary.count}. `}${state.home ? "Bold rings cover your pin." : "Search a postcode to see which cover you."} No ring means a school had room for everyone, reached further than ${MAX_MEANINGFUL_MILES} miles, went by random draw, or has no figure here.</div>`;
     body = views + key;
   }
   div.innerHTML = `<button type="button" class="catch-title" aria-expanded="${div.classList.contains("collapsed") ? "false" : "true"}">Catchment areas</button><div class="seg">${seg("data-catch", "secondary", "Secondary", ui.phase === "secondary")}${seg("data-catch", "primary", "Primary", ui.phase === "primary")}${seg("data-catch", "off", "Off", ui.phase === "off")}</div>${body}`;
@@ -159,7 +162,7 @@ function showReadout(point, heading) {
   const rows = heatSchools
     .map(({ s, model }) => {
       const miles = distanceMiles(point, s);
-      return { s, miles, c: miles > model.reach ? 0 : chanceAt(model, miles) };
+      return { s, miles, years: model.years, c: miles > model.reach ? 0 : chanceAt(model, miles) };
     })
     .filter((r) => r.c >= 0.05)
     .sort((a, b) => b.c - a.c || a.miles - b.miles)
@@ -172,8 +175,8 @@ function showReadout(point, heading) {
   }
   box.innerHTML = `<div class="readout-head">${esc(heading)}</div>${
     rows.length
-      ? rows.map((r) => `<button class="readout-row" data-urn="${r.s.urn}"><i style="background:${cssVar(chanceClass(r.c)?.color || "--chance-5")}"></i><span>${esc(shortName(r.s.name))}</span><b>${pct(r.c)}</b></button>`).join("")
-      : `<span class="muted">Places at the busy ${ui.phase} schools nearby haven't reached this spot in recent years.${open ? "" : " Schools with space are shown in the Schools list, and waiting lists often move over the summer."}</span>`
+      ? rows.map((r) => `<button class="readout-row" data-urn="${r.s.urn}"><i style="background:${cssVar(chanceClass(r.c)?.color || "--chance-5")}"></i><span>${esc(shortName(r.s.name))} <small class="muted">${yearsText(r.years)}</small></span><b>${pct(r.c)}</b></button>`).join("")
+      : !covered ? "" : `<span class="muted">Places at the busy ${ui.phase} schools nearby haven't reached this spot in recent years.${open ? "" : " Schools with space are shown in the Schools list, and waiting lists often move over the summer."}</span>`
   }${open}`;
   box.querySelectorAll("[data-urn]").forEach((b) => b.addEventListener("click", () => onSelect(Number(b.dataset.urn), "admissions")));
 }
@@ -184,7 +187,7 @@ function openNearby(point) {
     .filter((x) => x.miles <= OPEN_NEARBY_MILES)
     .sort((a, b) => a.miles - b.miles)
     .slice(0, 3);
-  return near.length ? `<div class="readout-open">Usually has space for everyone: ${near.map((x) => `<button class="link-btn" data-urn="${x.s.urn}">${esc(shortName(x.s.name))}</button>`).join(", ")}</div>` : "";
+  return near.length ? `<div class="readout-open">Usually had a place for everyone within ${MAX_MEANINGFUL_MILES} miles: ${near.map((x) => `<button class="link-btn" data-urn="${x.s.urn}">${esc(shortName(x.s.name))}</button>`).join(", ")}</div>` : "";
 }
 
 /* ---------- rendering ---------- */
@@ -224,16 +227,14 @@ function renderHeat(candidates) {
     .filter((s) => ui.includeFaith || !isFaithSchool(s))
     .map((s) => ({ s, model: chanceModel(admissionsFor(s.urn, ui.phase) || { years: {} }) }))
     .filter(({ model }) => model?.kind === "distance");
-  // A school that took everyone most years has no real distance limit: show it as "space nearby", not as heat.
+  // A school that mostly took everyone within the drawn miles would paint the whole map, so it is shown as "nearby", not as heat.
   heatSchools = modelled.filter(({ model }) => chanceAt(model, MAX_MEANINGFUL_MILES) < 0.5);
   openSchools = modelled.filter(({ model }) => chanceAt(model, MAX_MEANINGFUL_MILES) >= 0.5).map(({ s }) => s);
-  if (!heatSchools.length) {
-    updateControl({ from: "", to: "" });
+  if (!heatSchools.length && !openSchools.length) {
+    updateControl({});
     return;
   }
-  const from = Math.min(...heatSchools.map((h) => h.model.from));
-  const to = Math.max(...heatSchools.map((h) => h.model.to));
-  updateControl({ from, to, count: heatSchools.length });
+  updateControl({ years: yearsText(heatSchools.flatMap((h) => h.model.years)), count: heatSchools.length });
 
   // Grid covering every school's drawable reach.
   let south = 90, north = -90, west = 180, east = -180;
@@ -308,7 +309,6 @@ function renderHeat(candidates) {
 function renderLines(candidates) {
   const color = cssVar(ui.phase === "primary" ? "--s1" : "--s2");
   const home = state.home;
-  let to = null;
   const all = candidates
     .map((s) => ({ s, c: catchmentFor(s) }))
     .filter(({ c }) => c?.kind === "distance");
@@ -318,9 +318,8 @@ function renderLines(candidates) {
   const hidden = all.length - items.length;
 
   items.forEach(({ s, c }) => {
-    to = Math.max(to || 0, c.year);
     const dist = home ? s._dist : null;
-    const covers = dist == null ? null : dist <= c.inner ? "all" : dist <= c.outer ? "some" : "none";
+    const covers = dist == null ? null : dist <= c.inner ? "all" : dist <= c.furthest ? "some" : "none";
     // Tight catchments read stronger than sprawling ones, so a 2.9-mile area doesn't swamp a 0.4-mile one.
     const tightness = Math.max(0.4, Math.min(1.6, 0.8 / c.inner));
     const base = {
@@ -333,7 +332,7 @@ function renderLines(candidates) {
     const outer = c.banded && c.outer - c.inner > 0.01
       ? L.circle([s.lat, s.lon], { pane: "catchments", radius: c.outer * MILE, color, weight: base.weight, opacity: base.opacity, dashArray: "6 6", fill: false, interactive: false })
       : null;
-    const tip = `<strong>${esc(s.name)}</strong><br>${c.year} last distance offered:${c.banded ? `${c.inner.toFixed(2)}–${c.outer.toFixed(2)} mi, depending on band` : `${c.inner.toFixed(2)} mi`}${c.faith ? "<br>Faith is considered before distance" : ""}${dist != null ? `<br>You: ${dist.toFixed(2)} mi (${covers === "all" ? "inside for every band" : covers === "some" ? "inside for some bands" : "a little further than last year's places reached"})` : ""}<br><em>Click for details</em>`;
+    const tip = `<strong>${esc(s.name)}</strong><br>${c.year} last distance offered:${c.banded ? `${c.inner.toFixed(2)}–${c.outer.toFixed(2)} mi, depending on band${c.furthest > c.outer ? ", and further in some" : ""}` : `${c.inner.toFixed(2)} mi`}${c.faith ? "<br>Faith is considered before distance" : ""}${dist != null ? `<br>You: ${dist.toFixed(2)} mi (${covers === "all" ? "inside for every band" : covers === "some" ? "inside for some bands" : `${(dist - c.furthest).toFixed(2)} mi further than its places reached in ${c.year}`})` : ""}<br><em>Click for details</em>`;
     fill
       .bindTooltip(tip, { sticky: true })
       .on("click", () => onSelect(s.urn, "admissions"))
@@ -351,7 +350,7 @@ function renderLines(candidates) {
     }
     shapes.set(s.urn, { fill, outer, label, base });
   });
-  updateControl({ to, count: items.length, hidden });
+  updateControl({ to: yearsText(items.map(({ c }) => c.year)), count: items.length, hidden });
 }
 
 /**
@@ -362,7 +361,7 @@ function scopeLines(all, home) {
   if (ui.linesScope === "all" || !all.length) return all;
   const from = home || (() => { const c = getMap().getCenter(); return { lat: c.lat, lon: c.lng }; })();
   const withDist = all.map((it) => ({ ...it, _d: home && it.s._dist != null ? it.s._dist : distanceMiles(from, it.s) }));
-  const covering = home ? withDist.filter((it) => it._d <= it.c.outer) : [];
+  const covering = home ? withDist.filter((it) => it._d <= it.c.furthest) : [];
   if (covering.length >= LINES_MIN) return covering;
   const rest = withDist.filter((it) => !covering.includes(it)).sort((a, b) => a._d - b._d);
   return [...covering, ...rest.slice(0, Math.max(LINES_MIN, LINES_NEAR_MAX) - covering.length)];

@@ -90,7 +90,10 @@ test("the list's 'in reach' filter goes by the chosen phase's cut-off", () => {
   assert.equal(inReach(both, "secondary"), true);
   assert.equal(inReach(both, ""), true);
   assert.equal(inReach(registeredSecondary, "primary"), false);
-  assert.equal(inReach(noFigures, "primary"), true); // no published cut-off: it wasn't oversubscribed
+  assert.equal(inReach(noFigures, "primary"), false); // no figure says nothing about how far places reached
+  const olderYear = add(7, "Primary");
+  state.laData.get("999").admissions.primary[7] = { years: { 2025: { max_distance: 1 }, 2026: { max_distance: null } } };
+  assert.equal(inReach(olderYear, "primary"), true); // a year without a figure doesn't undo the one before
 });
 test("the catchment layer draws the chosen phase's cut-off", () => {
   setCatchmentPhase("primary");

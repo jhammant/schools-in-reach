@@ -44,11 +44,41 @@ export const fmt = {
   },
 };
 
+// A request that has gone quiet this long has failed: without a limit, one hanging file holds up the page for good.
+const QUIET_MS = 15000;
+
+/** Fetch a JSON file. The limit is on silence, not on the whole download, so a slow connection still gets its file. */
 export async function getJSON(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw Object.assign(new Error(`${url} → HTTP ${res.status}`), { status: res.status });
-  return res.json();
+  const request = new AbortController();
+  let timer;
+  let giveUp;
+  const quiet = new Promise((_, reject) => { giveUp = reject; });
+  const listen = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { giveUp(new Error(`${url} → no answer`)); request.abort(); }, QUIET_MS);
+  };
+  const read = async () => {
+    const res = await fetch(url, { signal: request.signal });
+    if (!res.ok) throw Object.assign(new Error(`${url} → HTTP ${res.status}`), { status: res.status });
+    if (!res.body) return res.json();
+    const reader = res.body.getReader();
+    const chunks = [];
+    for (let part = await reader.read(); !part.done; part = await reader.read()) {
+      listen();
+      chunks.push(part.value);
+    }
+    return JSON.parse(await new Blob(chunks).text());
+  };
+  listen();
+  try {
+    return await Promise.race([read(), quiet]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
+
+/** A time limit for a request, where the browser can set one: an older browser still gets its answer, without a limit. */
+export const timeLimit = (ms) => AbortSignal.timeout?.(ms);
 
 export const store = {
   get(key, fallback) {

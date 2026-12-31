@@ -175,7 +175,7 @@ export function initWelcome({ applyPostcode, applyHome, explore }) {
     showError("");
     const ok = await applyPostcode(value);
     if (ok) close();
-    else showError("We couldn't find that postcode. Check it and try again.");
+    else if (ok === false) showError("We couldn't find that postcode. Check it and try again.");
   });
 
   wireLocate(wrap.querySelector('[data-action="locate"]'), {

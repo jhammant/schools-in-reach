@@ -29,7 +29,10 @@ function phaseOf(row) {
   return "primary";
 }
 
+let turn = 0;
+
 export async function renderLeague(onSelect) {
+  const mine = ++turn;
   const root = $("#view-league");
   const la = currentLa();
   if (!la) {
@@ -37,12 +40,25 @@ export async function renderLeague(onSelect) {
     return;
   }
   const data = await laFile(la, "league_tables.json");
-  const rows = Array.isArray(data) ? data : data?.rows || data?.schools || [];
-  if (!rows.length) {
-    root.innerHTML = `<p class="empty">We don't have league table data for ${esc(laName(la))} yet.</p>`;
+  if (mine !== turn) return; // another council was chosen meanwhile
+  const councils = [...state.laData.keys()].sort((a, b) => laName(a).localeCompare(laName(b)));
+  const picker = `
+    <label class="small muted" for="league-la">Council</label>
+    <select id="league-la" style="width:100%;margin:2px 0 8px">${councils.map((code) => `<option value="${code}" ${code === la ? "selected" : ""}>${esc(laName(code))}</option>`).join("")}</select>`;
+  const bindPicker = () => $("#league-la", root).addEventListener("change", (e) => { ui.la = e.target.value; ui.sort = null; renderLeague(onSelect); });
+  if (!data) {
+    root.innerHTML = `${picker}<p class="empty">We couldn't load the league table for ${esc(laName(la))}. <button type="button" class="chip" data-retry-league>Try again</button></p>`;
+    bindPicker();
+    $("[data-retry-league]", root).addEventListener("click", () => renderLeague(onSelect));
     return;
   }
-  const labels = data?.columns || data?.labels || {};
+  const rows = Array.isArray(data) ? data : data.rows || data.schools || [];
+  if (!rows.length) {
+    root.innerHTML = `${picker}<p class="empty">We don't have league table data for ${esc(laName(la))} yet.</p>`;
+    bindPicker();
+    return;
+  }
+  const labels = data.columns || data.labels || {};
   const prefix = { primary: "ks2_", secondary: "ks4_", post16: "ks5_" }[ui.phase];
   const phaseRows = rows.filter((r) => Object.keys(r).some((k) => k.startsWith(prefix) && typeof r[k] === "number"));
   const measureKeys = [...new Set(phaseRows.flatMap((r) => Object.keys(r).filter((k) => k.startsWith(prefix) && (typeof r[k] === "number" || /grade$/.test(k)))))];
@@ -58,10 +74,7 @@ export async function renderLeague(onSelect) {
     return (av - bv) * ui.dir;
   });
 
-  const councils = [...state.laData.keys()].sort((a, b) => laName(a).localeCompare(laName(b)));
-  root.innerHTML = `
-    <label class="small muted" for="league-la">Council</label>
-    <select id="league-la" style="width:100%;margin:2px 0 8px">${councils.map((code) => `<option value="${code}" ${code === la ? "selected" : ""}>${esc(laName(code))}</option>`).join("")}</select>
+  root.innerHTML = `${picker}
     <div class="chips" role="group" aria-label="Phase">
       ${[["primary", "Primary"], ["secondary", "Secondary"], ["post16", "Sixth form"]].map(([id, l]) => `<button class="chip" data-phase="${id}" aria-pressed="${ui.phase === id}">${l}</button>`).join("")}
     </div>
@@ -81,7 +94,7 @@ export async function renderLeague(onSelect) {
     </div>
     <p class="note">${data?.years ? `Results: ${esc(data.years[prefix.slice(0, 3)] || "")}${prefix === "ks4_" && data.years.ks4_p8 ? `; Progress 8 is ${esc(data.years.ks4_p8)}, the latest year it was published` : ""}. ` : ""}Source: the Department for Education's school performance tables. Independent schools are included where they publish results.</p>`;
 
-  $("#league-la", root).addEventListener("change", (e) => { ui.la = e.target.value; ui.sort = null; renderLeague(onSelect); });
+  bindPicker();
   $$("[data-phase]", root).forEach((b) => b.addEventListener("click", () => { ui.phase = b.dataset.phase; ui.sort = null; renderLeague(onSelect); }));
   $$("[data-sort]", root).forEach((th) => th.addEventListener("click", () => {
     const k = th.dataset.sort;

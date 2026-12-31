@@ -1,5 +1,5 @@
 import { $, esc, fmt, cssVar } from "./util.js";
-import { state, emit, matchesPhase, GROUP_META, admissionsRecords, perIntake, hasAdmissionsData, laName, isSelectiveSchool } from "./state.js";
+import { state, emit, matchesPhase, GROUP_META, admissionsRecords, perIntake, laName, isSelectiveSchool } from "./state.js";
 import { reachPill, reachStatus } from "./admissions.js";
 import { highlightCatchment, setCatchmentPhase } from "./catchments.js";
 import { filterMarkers, getMap } from "./map.js";
@@ -44,8 +44,7 @@ export function initList(onSelect) {
 /** Whether a state school's places have been reaching the family's home, for the chosen phase's intake (or any, with none chosen). */
 export function inReach(s, phase) {
   const found = admissionsRecords(s.urn, phase).map((rec) => reachStatus(rec, s._dist)).filter(Boolean);
-  // No published cut-off for a state primary/secondary means it wasn't oversubscribed.
-  return found.length ? found.some((r) => ["in", "some", "spare"].includes(r.status)) : ["primary", "secondary", "allthrough"].includes(s._class.group);
+  return found.some((r) => ["in", "some", "spare"].includes(r.status));
 }
 
 function visible(s) {
@@ -62,7 +61,6 @@ function visible(s) {
   if (filters.selective === "non" && isSelectiveSchool(s)) return false;
   if (filters.reach && state.home) {
     if (s._class.independent) return false;
-    if (!hasAdmissionsData(s)) return false;
     if (!inReach(s, filters.phase)) return false;
   }
   return true;
@@ -89,10 +87,11 @@ export function renderList(onSelect) {
   const welcome = $("#welcome");
   if (welcome) welcome.hidden = !!state.home;
 
+  const leftOut = filters.reach ? " Schools without distance figures are left out." : "";
   $("#list-summary").innerHTML = state.home && !awayFromHome
-    ? `${matching.filter((s) => s._dist != null && s._dist <= 5).length} schools within 5 miles of ${esc(state.home.label)}, nearest first${rows.length > MAX_ROWS ? ` (showing the closest ${MAX_ROWS})` : ""}.`
+    ? `${matching.filter((s) => s._dist != null && s._dist <= 5).length} schools within 5 miles of ${esc(state.home.label)}, nearest first${rows.length > MAX_ROWS ? ` (showing the closest ${MAX_ROWS})` : ""}.${leftOut}`
     : awayFromHome
-      ? `${rows.length ? `${rows.length} schools where you're looking${rows.length > MAX_ROWS ? ` (showing ${MAX_ROWS})` : ""}.` : "Still loading schools for this area — zoom in a little if nothing appears."} <button type="button" class="link-btn" data-action="home-view">Back to ${esc(state.home.label)}</button>`
+      ? `${rows.length ? `${rows.length} schools where you're looking${rows.length > MAX_ROWS ? ` (showing ${MAX_ROWS})` : ""}.` : "Still loading schools for this area — zoom in a little if nothing appears."} <button type="button" class="link-btn" data-action="home-view">Back to ${esc(state.home.label)}</button>${leftOut}`
       : `${rows.length} schools in this map view${rows.length > MAX_ROWS ? ` (showing ${MAX_ROWS})` : ""}. Search a postcode to sort them by distance and see your chances.`;
 
   $("#school-list").innerHTML = shown.length
