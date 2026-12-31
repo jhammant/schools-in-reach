@@ -1,4 +1,4 @@
-import { SITE, $, $$, esc, store } from "./util.js";
+import { SITE, $, $$, esc, store, timeLimit } from "./util.js";
 import { state, setHome, on, loadLaIndex, ensureLas, lasAtPoints, ringPoints, laForDistrict, admissionsFor, nearestLoadedLa } from "./state.js";
 import * as mapApi from "./map.js";
 import { initList, renderList } from "./list.js";
@@ -22,8 +22,12 @@ let activeView = "schools";
 let planner = null;
 let listScroll = 0;
 
-function status(html) {
+let namesHome = false; // whether the status line says which home the distances are from
+
+function status(html, { home = false } = {}) {
+  namesHome = home;
   $("#search-status").innerHTML = html;
+  $("#search-status").classList.toggle("has-button", html.includes("<button")); // on a phone the line is cut short, a button never
 }
 
 /** What went wrong with "Use my location", under the search box: the status line is a map's height away on a phone. */
@@ -134,12 +138,15 @@ function scrollPanelIntoView() {
 
 function selectSchool(urn, tab, { push = true } = {}) {
   const s = state.byUrn.get(Number(urn));
+  // A link names its council: keep that when the school hasn't loaded, so that another try asks for the right one.
+  const linked = new URLSearchParams(location.hash.slice(1));
+  const la = s?._la || (Number(linked.get("school")) === Number(urn) && linked.get("la"));
   listScroll = window.scrollY;
   showView("school", { push: false });
   scrollPanelIntoView();
   const initialTab = tab || preferredTab() || (admissionsFor(urn) ? "admissions" : "overview");
   setCatchmentsVisible(false);
-  go(`school=${urn}${s?._la ? `&la=${s._la}` : ""}&tab=${initialTab}`, push);
+  go(`school=${urn}${la ? `&la=${la}` : ""}&tab=${initialTab}`, push);
   renderSchool(urn, { tab: initialTab, onBack: () => history.back() });
   try { track("school_opened", { council_code: s?._la ?? null, phase: s?._class?.group ?? null, type_group: s?.type_group ?? null }); } catch { /* analytics must never break the site */ }
   try { track("tab_viewed", { tab: initialTab }); } catch { /* analytics must never break the site */ }
@@ -181,23 +188,32 @@ function initReportOffer() {
   });
 }
 
+/** The newest search, pin move or location is the home: an older answer that arrives after it is dropped. */
+let homeTurn = 0;
+
+/** A postcode district can lie in several councils or nations: then we don't know which is the family's. */
+const only = (names) => ([].concat(names).length === 1 ? [].concat(names)[0] : undefined);
+
 async function lookupPostcode(raw) {
   const pc = raw.replace(/\s+/g, "").toUpperCase();
   if (!pc) return null;
-  const full = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(pc)}`);
+  const full = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(pc)}`, { signal: timeLimit(10000) });
   if (full.ok) {
     const { result } = await full.json();
+    if (result.latitude == null || result.longitude == null) return null; // a few postcodes have no place on the map
     return { lat: result.latitude, lon: result.longitude, postcode: result.postcode, label: result.postcode, district: result.admin_district, districtCode: result.codes?.admin_district, country: result.country, precision: "postcode" };
   }
-  const outcode = await fetch(`https://api.postcodes.io/outcodes/${encodeURIComponent(pc)}`);
+  const outcode = await fetch(`https://api.postcodes.io/outcodes/${encodeURIComponent(pc)}`, { signal: timeLimit(10000) });
   if (outcode.ok) {
     const { result } = await outcode.json();
-    return { lat: result.latitude, lon: result.longitude, postcode: result.outcode, label: `${result.outcode} (district centre)`, district: [].concat(result.admin_district)[0], country: [].concat(result.country)[0], precision: "outcode" };
+    return { lat: result.latitude, lon: result.longitude, postcode: result.outcode, label: `${result.outcode} (district centre)`, district: only(result.admin_district), country: only(result.country), precision: "outcode" };
   }
   return null;
 }
 
-async function applyHome(home, { pan = true } = {}) {
+/** `newest` is false for a moved pin whose family has begun another search since: that search stays the newest. */
+async function applyHome(home, { pan = true, newest = true } = {}) {
+  if (newest) homeTurn += 1;
   if (home.country && !UK_NATIONS.includes(home.country)) {
     if (pan) mapApi.panTo(home.lat, home.lon, 12);
     setHome(null);
@@ -208,12 +224,17 @@ async function applyHome(home, { pan = true } = {}) {
   }
   setHome(home);
   rememberHome(home);
+  let last = null;
   mapApi.setHome(home, async (pos) => {
+    dropLocation(); // a position still being looked up is older than this
+    last = pos;
+    const turn = ++homeTurn;
     const hit = await nearestPostcode(pos);
+    if (last !== pos || state.home !== home) return; // moved again, or a newer search has found its place
     const extra = hit
       ? { label: `pin near ${hit.postcode}`, district: hit.admin_district, districtCode: hit.codes?.admin_district, country: hit.country }
       : { label: "your pin" };
-    applyHome({ ...pos, ...extra, precision: "pin" }, { pan: false });
+    applyHome({ ...pos, ...extra, precision: "pin" }, { pan: false, newest: turn === homeTurn });
   });
   if (pan) mapApi.panTo(home.lat, home.lon, 14);
 
@@ -221,7 +242,8 @@ async function applyHome(home, { pan = true } = {}) {
   // Your own council first, then any council within about three miles (people often apply across borders).
   const nearby = await lasAtPoints([...ringPoints(home, 1.5), ...ringPoints(home, 3)]);
   await ensureLas([...(la ? [String(la.la_code)] : []), ...nearby].slice(0, 6));
-  if (state.home === home) showHomeStatus(home, la);
+  // An older search leaves the newest one's words alone, but never a line that names another home.
+  if (state.home === home && (newest || namesHome)) showHomeStatus(home, la);
 }
 
 function showHomeStatus(home, la) {
@@ -230,27 +252,35 @@ function showHomeStatus(home, la) {
   status(
     `Showing distances from <strong>${esc(home.label)}</strong>${council ? ` in ${esc(council)}` : ""}. ${home.precision === "pin" ? "" : "Drag the pin to your exact front door for a more precise distance."}` +
       (notice ? ` <span class="muted">${notice}</span>` : ""),
+    { home: true },
   );
 }
 
-/** Look up a postcode and set it as home (shared by the search box and the welcome screen). */
+/** Look up a postcode and set it as home (shared by the search box and the welcome screen). Null: something newer came first. */
 async function applyPostcode(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return false;
   dropLocation();
   sayLocate("");
   status("Looking up postcode…");
+  const from = activeView;
+  let turn = ++homeTurn;
   try {
     const home = await lookupPostcode(raw);
+    if (turn !== homeTurn) return null;
     if (!home) {
       status(`Couldn't find “${esc(raw)}”. Check the postcode and try again.`);
       return false;
     }
-    await applyHome(home);
+    const applying = applyHome(home);
+    turn = homeTurn;
+    await applying;
+    if (turn !== homeTurn) return null;
     try { track("postcode_searched", { council_code: home.districtCode ?? null, in_england: home.country === "England" }); } catch { /* analytics must never break the site */ }
-    if (activeView !== "school") showView("schools");
+    if (activeView === from && from !== "school") showView("schools"); // unless they have opened something else meanwhile
     return true;
   } catch {
+    if (turn !== homeTurn) return null;
     status("The postcode service didn't respond. Please try again.");
     return false;
   }
@@ -408,7 +438,7 @@ async function main() {
   async function startNearIp() {
     const before = state.home;
     try {
-      const j = await (await fetch("https://ipwho.is/")).json();
+      const j = await (await fetch("https://ipwho.is/", { signal: timeLimit(5000) })).json();
       if (state.home !== before) return; // a postcode or location arrived first: don't move the map off it
       const lat = j.latitude, lon = j.longitude;
       if (j.success !== false && typeof lat === "number" && typeof lon === "number" && lat > 49.9 && lat < 55.9 && lon > -6 && lon < 2) {

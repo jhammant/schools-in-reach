@@ -166,7 +166,10 @@ async function renderWithRegistryFailures(failures, search) {
   mode = "ok";
   requests.length = 0;
   registryFailures = failures;
-  globalThis.setTimeout = (callback, ms) => { pauses.push({ ms, linkShown: !elements["#preview"].hidden }); queueMicrotask(callback); };
+  globalThis.setTimeout = (callback, ms) => {
+    if (ms >= 10000) return realSetTimeout(callback, ms); // a file's time limit, not a pause
+    pauses.push({ ms, linkShown: !elements["#preview"].hidden }); queueMicrotask(callback);
+  };
   try { await render(search); } finally { globalThis.setTimeout = realSetTimeout; registryFailures = 0; }
   return { pauses, tries: requests.filter((url) => url === "/agents.json").length };
 }

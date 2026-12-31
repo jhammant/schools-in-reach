@@ -1,4 +1,4 @@
-import { SITE, getJSON } from "./util.js";
+import { SITE, getJSON, timeLimit } from "./util.js";
 import { state, loadLaIndex, lasNear, ensureLas, setHome, admissionsFor } from "./state.js";
 import { normalisePhase, parentHostname, accessTier, nearbySections, formatRow, postcodeValue } from "./embed-core.js";
 
@@ -58,7 +58,7 @@ async function showSchools() {
       status.textContent = "Add a full UK postcode to see schools near this property.";
       return;
     }
-    const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(pc)}`, { signal: AbortSignal.timeout(10000) });
+    const response = await fetch(`https://api.postcodes.io/postcodes/${encodeURIComponent(pc)}`, { signal: timeLimit(10000) });
     if (response.status === 404 || response.status === 400) {
       status.textContent = "We couldn't find that postcode. Please check the property's full UK postcode.";
       return;

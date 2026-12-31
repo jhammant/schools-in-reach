@@ -10,7 +10,7 @@ export function renderShortlist(onSelect) {
   if (missingLas.length) ensureLas(missingLas); // re-renders via the "schools" event once loaded
   const schools = [...state.shortlist].map((u) => state.byUrn.get(u)).filter(Boolean);
   if (!schools.length) {
-    root.innerHTML = `<p class="empty">Add schools with “☆ Add to shortlist” to compare them side by side. Your shortlist is saved in this browser only.</p>`;
+    root.innerHTML = state.shortlist.size ? `<p class="empty">We're loading the schools on your shortlist. If they don't appear, reload the page.</p>` : `<p class="empty">Add schools with “☆ Add to shortlist” to compare them side by side. Your shortlist is saved in this browser only.</p>`;
     return;
   }
   if (state.home) schools.sort((a, b) => (a._dist ?? 99) - (b._dist ?? 99));

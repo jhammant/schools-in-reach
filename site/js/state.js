@@ -13,7 +13,7 @@ export function load(name, retry = false) {
   cache.set(name, entry);
   cached?.resolve(entry.promise);
   getJSON(SITE.dataBase + name).catch((err) => {
-    if (err.status === 404 && name.endsWith("/admissions.json")) return {};
+    if (err.status === 404 && /\/(admissions|league_tables)\.json$/.test(name)) return {};
     console.warn(`[data] ${err.message}`);
     return null;
   }).then((data) => {
@@ -29,6 +29,7 @@ export function load(name, retry = false) {
 export const laFile = (laCode, name) => load(`la/${laCode}/${name}`);
 
 export const state = {
+  livesIn: "", // the nation the family named, for a home that doesn't say
   las: [], // index of English local authorities
   laIndexLoaded: false,
   laIndexFailed: false,
@@ -85,6 +86,9 @@ export function nationOf(code) {
   if (/^W\d{8}$/.test(code) || (code >= 660 && code <= 681)) return "Wales";
   return "England";
 }
+
+/** The nation a home is in, or null when nothing about it says so. */
+export const homeNation = (home) => home?.country || (home?.districtCode ? nationOf(home.districtCode) : null);
 
 /** Local authorities whose school bounding box overlaps a lat/lon box, nearest first. */
 export function lasInBounds(south, west, north, east, centre) {
@@ -209,6 +213,8 @@ export async function ensureLas(codes, { retry = false } = {}) {
 }
 
 export function setHome(home) {
+  // The nation a family named is that of the home it was asked about, not of the next one.
+  if (home?.lat !== state.home?.lat || home?.lon !== state.home?.lon) state.livesIn = "";
   state.home = home;
   state.schools.forEach((s) => {
     s._dist = home && s.lat != null ? milesBetween(home, s) : null;
@@ -216,9 +222,16 @@ export function setHome(home) {
   emit("home", home);
 }
 
+let shortlistSaved = true;
+
 export function toggleShortlist(urn) {
   const key = Number(urn);
-  if (state.shortlist.has(key)) {
+  const remove = state.shortlist.has(key);
+  if (shortlistSaved) { // another tab may have changed it since
+    state.shortlist = new Set(store.get("shortlist", []));
+    state.shortlistLa = store.get("shortlistLa", {});
+  }
+  if (remove) {
     state.shortlist.delete(key);
     delete state.shortlistLa[key];
   } else {
@@ -226,8 +239,7 @@ export function toggleShortlist(urn) {
     const la = state.byUrn.get(key)?._la;
     if (la) state.shortlistLa[key] = la;
   }
-  store.set("shortlist", [...state.shortlist]);
-  store.set("shortlistLa", state.shortlistLa);
+  shortlistSaved = [store.set("shortlistLa", state.shortlistLa), store.set("shortlist", [...state.shortlist])].every(Boolean);
   emit("shortlist", state.shortlist);
 }
 

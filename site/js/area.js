@@ -1,4 +1,4 @@
-import { $, $$, esc, fmt, humanize, cssVar, milesBetween, pointInGeometry } from "./util.js";
+import { $, $$, esc, fmt, humanize, cssVar, milesBetween, pointInGeometry, timeLimit } from "./util.js";
 import { state, load, laFile, laName, nearestLoadedLa, laForDistrict } from "./state.js";
 import { getMap } from "./map.js";
 
@@ -140,8 +140,8 @@ async function fetchCrime(home) {
   // A browser's position goes out rounded to about a hundred metres: plenty for "within a mile".
   const places = home.located ? 3 : 5;
   const [crimes, updated] = await Promise.all([
-    fetch("https://data.police.uk/api/crimes-street/all-crime", { method: "POST", body: new URLSearchParams({ lat: home.lat.toFixed(places), lng: home.lon.toFixed(places) }) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-    fetch("https://data.police.uk/api/crime-last-updated").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    fetch("https://data.police.uk/api/crimes-street/all-crime", { method: "POST", body: new URLSearchParams({ lat: home.lat.toFixed(places), lng: home.lon.toFixed(places) }), signal: timeLimit(15000) }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+    fetch("https://data.police.uk/api/crime-last-updated", { signal: timeLimit(15000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
   ]);
   layers._crimeKey = key;
   layers._crimeData = { crimes, month: crimes[0]?.month || updated?.date?.slice(0, 7) };
